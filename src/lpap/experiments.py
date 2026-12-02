@@ -50,6 +50,13 @@ S2B_MIXED = [
     _arm("s2a", "sf-lr10x", 2988, stop_at=30000, lr=2.8e-4),
 ]
 
+# S3 (pre-registered): clean-slate Stage-5 AE with RMS-normalized Stage-4 decoders (0f88f8c),
+# paired directly against s2a-sf-lr6x-s2988 (6.33e-3 @ 15k) with identical seed and optimizer defaults.
+S3_DECRMS = [
+    _arm("s3-decrms", "sf-lr6x", 2988, stop_at=15000, lr=1.68e-4),
+]
+
 STUDIES: dict[str, list[Arm]] = {
     "s2b-mixed": S2B_MIXED,
+    "s3-decrms": S3_DECRMS,
 }

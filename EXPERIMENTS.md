@@ -542,6 +542,33 @@ offline 32-image gathering footprints (fp32), and relative weight displacement f
   `maxP = 0.76` suggests that a small `side.usage_kl` term or hybrid schedule could combine SF's smoothness with
   AdamW's support uniformity if ever needed.
 
+## S3: RMS-normalized Stage-4 decoders in Stage-5 AE (pre-registered)
+
+**Setup & Stage-4 retraining (2026-12-02, RTX PRO 6000, commit `0f88f8c`).**
+- Removed energy-noise annealing (`7835108`) and adopted Schedule-Free AdamW `1.68e-4` (6×) as the default
+  Stage-5 AE optimizer (`ae.toml`).
+- Added live per-sample amplitude RMS normalization (`amplitudes / rms(amplitudes)`, `rms_eps = 1e-6`) to
+  `Decoder.forward` (`0f88f8c`), matching `Surrogate.forward` and LPAP's exact scale invariance for discrete
+  probe prediction. Retrained all three Stage-4 teacher decoders on the fresh Stage-2 bank (previous pre-RMS-norm
+  checkpoints cleared on HF in commit `f60b7cd`, kept in HF git history):
+  - `decoder-c128_k16` (938 steps): `probe_ce = 1.9183`, `w_acc = 0.2633` (old: `1.9136` / `0.2633`).
+  - `decoder-c256_k24` (1875 steps): `probe_ce = 1.1503`, `w_acc = 0.4750` (old: `1.1456` / `0.4779`).
+  - `decoder-c512_k32` (3750 steps): `probe_ce = 0.4462`, `w_acc = 0.7641` (old: `0.4480` / `0.7613`).
+  - Runtime scale invariance verified on validation energies: `max |logits(100a) − logits(a)| ≤ 2.9e-5`.
+
+**Arm (`s3-decrms`, 1 × 15k ≈ 1.4h in one RTX PRO 6000 molab session):**
+- `s3-decrms-sf-lr6x-s2988`: Schedule-Free AdamW `lr = 1.68e-4`, `warmup_steps = 500`, seed 2988, 15k steps,
+  starting from the RMS-normalized Stage-4 decoders (same seed, data order, Stage-1 flow, and Stage-3 surrogates
+  as `s2a-sf-lr6x-s2988`).
+
+**Predictions (written before running):**
+- **H13 (decoder RMS-norm parity / cleanliness):** `s3-decrms-sf-lr6x-s2988` matches or improves on
+  `s2a-sf-lr6x-s2988` at 15k (`valA ≈ 6.33e-3`, `valB ≈ 6.03e-3`, `kept128 ≈ 0.90`, `pwacc128 ≥ 0.78`, tight
+  local footprint) while eliminating any amplitude-scale coupling into `Decoder` (watch `energy_rms` trajectory:
+  earlier `s2a-sf-lr6x` drifted `0.37 → 0.54` by 15k and `0.63` by 30k).
+- **Decision rule:** if `valA ≤ ~6.4e-3` at 15k with clean footprints and no collapse, lock RMS-normalized
+  `Decoder` as permanent baseline and optionally promote to 30k+ or test next architectural levers.
+
 ## Planned (not pre-registered yet)
 
 - **S3: encoder steps × exploration.** A 2 × 2 design: encoder 4 / 8 steps (renderer 4) × no exploration / the
