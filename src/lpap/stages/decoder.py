@@ -139,6 +139,11 @@ def load_decoder(
     path = store.fetch(run_name(geometry.name), BEST)
     if path is None:
         raise FileNotFoundError(f"no decoder best checkpoint for {geometry.name}; run stage 4 first")
+    payload = checkpoint.load(path)
+    saved = payload["config"]["model"]["decoder"]
+    expected = to_dict(model.decoder)
+    if saved != expected:
+        raise ValueError(f"{run_name(geometry.name)} was trained with decoder config {saved}, not {expected}")
     decoder = Decoder(geometry, model.decoder)
-    decoder.load_state_dict(checkpoint.load(path)["weights"]["decoder"])
+    decoder.load_state_dict(payload["weights"]["decoder"])
     return decoder.to(device)

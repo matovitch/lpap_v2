@@ -1,3 +1,4 @@
+import pytest
 import torch
 
 from lpap.data import EnergyBank
@@ -41,3 +42,9 @@ def test_decoder_stage_trains_resumes_and_exports(tmp_path):
         128,
         8,
     )
+
+    mismatched = load_model(
+        {"decoder.hidden_dim": 16, "decoder.layer_count": 1, "decoder.head_count": 2, "decoder.rms_eps": 1e-4}
+    )
+    with pytest.raises(ValueError, match="decoder config"):
+        load_decoder(mismatched, geometry, store, "cpu")

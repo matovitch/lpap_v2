@@ -4,7 +4,7 @@ import torch
 from lpap.decoder import Decoder, DecoderConfig
 from lpap.geometry import PairGeometry, PairSpec
 
-CONFIG = DecoderConfig(hidden_dim=16, layer_count=2, head_count=2)
+CONFIG = DecoderConfig(hidden_dim=16, layer_count=2, head_count=2, rms_eps=1e-6)
 
 
 def test_shapes_and_source_lanes():
@@ -13,6 +13,19 @@ def test_shapes_and_source_lanes():
     weights = torch.nn.functional.one_hot(torch.randint(0, 4, (3, 16)), 4).float()
     assert decoder(torch.randn(3, 16), weights).shape == (3, 16, 4)
     assert torch.equal(decoder.source_lanes, geometry.source_lanes())
+
+
+def test_amplitudes_are_scale_normalised():
+    torch.manual_seed(0)
+    geometry = PairGeometry(PairSpec("t", 16, 4, 1), 64)
+    decoder = Decoder(geometry, CONFIG)
+    amplitudes = torch.randn(2, 16)
+    weights = torch.nn.functional.one_hot(torch.randint(0, 4, (2, 16)), 4).float()
+    assert torch.allclose(decoder(amplitudes, weights), decoder(7.0 * amplitudes, weights), atol=1e-4)
+
+    zeros = torch.zeros(2, 16, requires_grad=True)
+    decoder(zeros, weights).square().sum().backward()
+    assert zeros.grad is not None and torch.isfinite(zeros.grad).all()
 
 
 def test_dib_weights_select_the_source_lane_embedding():

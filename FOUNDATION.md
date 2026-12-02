@@ -165,10 +165,13 @@ Turns the exact code into decoder inputs.
 | Output | probe logits `ℓ ∈ ℝ^{B×C×P}` |
 | Params | amplitude `Linear(1→256)`, source-lane `Embedding(C, 256)`, dib `Linear(k_max→256, no bias)`, bucket position `Parameter(C, 256)`, 8 blocks (8 heads, circular RoPE, no mask), LayerNorm, `Linear(256→P)` |
 
-Token `b`: `h_b = W_a a_b + Σ_d w_{b,d} E[(b−d) mod C] + W_d w_b + pos_b`.
-Buckets fed from the same lane share `E[lane]`, so they can coordinate and
-pick distinct probes. Meaning: `softmax(ℓ_b)` is the distribution over the
-`P` members of `S(b, d_b)`. The amplitude passes through unchanged.
+Token `b`: `h_b = W_a (a_b / ρ_a) + Σ_d w_{b,d} E[(b−d) mod C] + W_d w_b + pos_b`,
+where `ρ_a = sqrt(mean(a²) + ε)` is a live per-sample RMS over the `C` bucket
+amplitudes (matching `Surrogate`'s scale invariance using only the received
+code). Buckets fed from the same lane share `E[lane]`, so they can coordinate
+and pick distinct probes. Meaning: `softmax(ℓ_b)` is the distribution over the
+`P` members of `S(b, d_b)`. The raw amplitude `a_b` passes through unchanged to
+the scatter.
 
 ### 2.7 Scatter / decoded energy (per pair, no params)
 

@@ -27,7 +27,7 @@ def make_surrogate():
 
 def make_decoder():
     torch.manual_seed(2)
-    return Decoder(GEOMETRY, DecoderConfig(hidden_dim=16, layer_count=2, head_count=2))
+    return Decoder(GEOMETRY, DecoderConfig(hidden_dim=16, layer_count=2, head_count=2, rms_eps=1e-6))
 
 
 def test_visible_candidates_layout(energy):
