@@ -19,16 +19,28 @@ class Arm:
 SEEDS = (2987, 2988, 2989)
 
 
-def _noise_arm(study: str, sigma: float, seed: int, stop_at: int, decay: int = 2500, steps: int = 15000) -> Arm:
-    tag = "control" if sigma == 0 else f"sig{sigma:g}"
-    overrides = {
+def _noise_arm(
+    study: str,
+    sigma: float,
+    seed: int,
+    stop_at: int,
+    decay: int = 2500,
+    steps: int = 15000,
+    *,
+    lr: float | None = None,
+    tag: str | None = None,
+) -> Arm:
+    name_tag = tag or ("control" if sigma == 0 else f"sig{sigma:g}")
+    overrides: dict[str, Any] = {
         "seed": seed,
         "run.steps": steps,
         "run.stop_at": stop_at,
         "explore.noise_sigma": sigma,
         "explore.noise_decay_steps": decay if sigma > 0 else 0,
     }
-    return Arm(f"{study}-{tag}-s{seed}", overrides)
+    if lr is not None:
+        overrides["learning_rate"] = lr
+    return Arm(f"{study}-{name_tag}-s{seed}", overrides)
 
 
 # S1: does annealed relative noise (4 encoder steps) move the AE to a better / different optimum?
@@ -87,6 +99,17 @@ S2A = [
     _anytime_arm("s2a", "sf-lr10x", 2988, stop_at=15000, lr=2.8e-4),
 ]
 
+# S2b (mixed, 4 × 15k ≈ 5.5 h):
+# 1. Cosine AdamW at 6× LR (1.68e-4, seed 2988) to separate LR from Schedule-Free.
+# 2. Seed-2987 confirmation of SF 6× (1.68e-4, 15k).
+# 3–4. Anytime resume of S2a SF 6× and SF 10× on seed 2988 from 15k → 30k (+15k each) from HF last.pt.
+S2B_MIXED = [
+    _noise_arm("s2b", 0.0, 2988, stop_at=15000, lr=1.68e-4, tag="adamw-lr6x"),
+    _anytime_arm("s2b", "sf-lr6x", 2987, stop_at=15000, lr=1.68e-4),
+    _anytime_arm("s2a", "sf-lr6x", 2988, stop_at=30000, lr=1.68e-4),
+    _anytime_arm("s2a", "sf-lr10x", 2988, stop_at=30000, lr=2.8e-4),
+]
+
 STUDIES: dict[str, list[Arm]] = {
     "s1": S1,
     "s1-r2-s2988": S1_R2[2988],
@@ -94,4 +117,5 @@ STUDIES: dict[str, list[Arm]] = {
     "s2-s2988": S2[2988],
     "s2-s2987": S2[2987],
     "s2a-s2988": S2A,
+    "s2b-mixed": S2B_MIXED,
 }

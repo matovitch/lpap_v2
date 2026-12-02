@@ -437,12 +437,52 @@ Stage 1/3/4 init (`‖W − W₀‖ / ‖W₀‖`) at 15k:
       lower `usage_kl` (`0.330`), and zero sites >50% (`maxP = 0.38`, `0` dead sites).
   - Both `sf-lr6x` and `sf-lr10x` are still improving steeply at 15k (`6.94 → 6.33` and `6.94 → 6.49` over the
     final 5k steps) with no plateau in sight.
-- **Open questions for next study (not yet pre-registered):**
-  1. Separate LR from optimizer: test cosine AdamW at `6×` (`1.68e-4`) alongside a seed-2987 confirmation of
-     `sf-lr6x`.
-  2. Longer horizon / anytime resume: continue `sf-lr6x` (and/or `sf-lr10x`, whose footprint just turned downward)
-     to 30k–45k from the 15k checkpoints.
-  3. Re-evaluate exploration noise (if needed at all) only at the calibrated LR, and watch `usage_kl` on `lr6x`.
+- **Open questions for next study:** carried into S2b below.
+
+## S2b: LR vs optimizer, seed confirmation, and 30k anytime horizon (`s2b-mixed`)
+
+**Questions.**
+1. How much of `s2a-sf-lr6x-s2988`'s `9.05 → 6.33` (−30.1%) gain at 15k comes from raising peak LR to `1.68e-4`
+   vs Schedule-Free AdamW itself?
+2. Does `sf-lr6x`'s `6.33` breakthrough (and its local, ultra-sparse footprint regime) replicate on a second seed
+   (2987)?
+3. When resumed anytime from 15k → 30k without restarting, how far do `s2a-sf-lr6x-s2988` and
+   `s2a-sf-lr10x-s2988` continue to drop? Does `lr6x`'s `usage_kl` (`0.435` at 15k) stabilize or drift toward
+   fixed-support collapse, and does `lr10x` (whose footprint only just began contracting at step 11k) overtake
+   `lr6x` by 30k?
+
+**Local pre-flight probes (RTX 5060, batch 4, bf16):**
+- Cosine AdamW `6×` (`1.68e-4`, warmup 20, 100 steps, seed 2988): completely stable, `val_l2 = 19.78e-3`,
+  `lossless = 2.02e-3`, `max_grad_norm = 1.55` (actually faster at step 100 than `sf 6×`'s `20.31e-3`,
+  `max_grad_norm = 2.05`).
+- Schedule-Free resume test (`steps = stop_at = 4 → 8` via `runtime.run`): restores `step`, `k`, `scheduled_lr`,
+  and eval/train mode cleanly across an increased `stop_at` with zero restart or LR jump.
+
+**Arms (`s2b-mixed`, 4 × 15k new steps = 60k total ≈ 5.5h in one RTX PRO 6000 molab session):**
+- `s2b-adamw-lr6x-s2988`: AdamW cosine (`run.steps = 15000`, `warmup_steps = 500`), `lr = 1.68e-4` (6×), `σ = 0`,
+  seed 2988. Compared directly against `s1-control-s2988` (`9.05`) and `s2a-sf-lr6x-s2988` (`6.33`).
+- `s2b-sf-lr6x-s2987`: Schedule-Free AdamW, `lr = 1.68e-4` (6×), `warmup_steps = 500`, `σ = 0`, seed 2987, 15k.
+  Confirms `s2a-sf-lr6x-s2988` (`6.33`).
+- `s2a-sf-lr6x-s2988` (resumed 15k → 30k): continues the S2a 15k HF checkpoint for +15k anytime steps.
+- `s2a-sf-lr10x-s2988` (resumed 15k → 30k): continues the S2a 15k HF checkpoint for +15k anytime steps.
+
+**Predictions** (written before running):
+- **H10 (LR vs Schedule-Free):** `s2b-adamw-lr6x-s2988` beats `s1-control-s2988` (`9.05`) substantially (confirming
+  most of the gain is LR), and finishes within ~±5% of `s2a-sf-lr6x-s2988` (`6.33`) at 15k — testing whether
+  Schedule-Free matches cosine AdamW at calibrated LR without needing a fixed horizon.
+- **H11 (seed replication):** `s2b-sf-lr6x-s2987` finishes within ~±3% of `6.33` (`~6.1–6.5e-3`) at 15k with the
+  same local, ultra-sparse coding signature (`kept128 ~ 0.89–0.90`, `pwacc128 ~ 0.77–0.80`, `span med ~ 12–15`,
+  `lossless ≤ 0.55e-3`).
+- **H12 (30k anytime horizon):** both resumed SF runs continue dropping meaningfully past 15k (`< 5.6e-3` by 30k),
+  `lr6x` remains free of fixed-support collapse (`support_entropy ≥ 0.96`, `bEnt ≥ 0.90`), and `lr10x` either
+  narrows or reverses its +2.5% gap as its global footprint continues contracting.
+
+**Decision rule.**
+- If `s2b-sf-lr6x-s2987` replicates `6.33` and `s2b-adamw-lr6x-s2988` does not beat SF by a large margin (>5%),
+  adopt Schedule-Free `lr = 1.68e-4` (or `2.8e-4` if `lr10x` overtakes `lr6x` cleanly by 30k with lower `usage_kl`)
+  as the standard anytime AE optimizer baseline for S3 (`encoder_steps`) and any future exploration tests.
+- If `usage_kl` on `lr6x` drifts into fixed-support collapse by 30k (`support_entropy < 0.95` or `>80%` sites
+  appear), test turning on a small `side.usage_kl` weight or prefer `lr10x`.
 
 ## Planned (not pre-registered yet)
 
