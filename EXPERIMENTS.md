@@ -484,6 +484,64 @@ Stage 1/3/4 init (`‖W − W₀‖ / ‖W₀‖`) at 15k:
 - If `usage_kl` on `lr6x` drifts into fixed-support collapse by 30k (`support_entropy < 0.95` or `>80%` sites
   appear), test turning on a small `side.usage_kl` weight or prefer `lr10x`.
 
+*Results (2026-12-02, study `s2b-mixed`, RTX PRO 6000).* Validation `image_l2` ×1e-3 across 5k–30k:
+
+| Run | 5k | 10k | 15k | 20k | 25k | 30k | Best (step) | c128 | c256 | c512 | lossless | `kept128` | `pwacc128` | `ukl` | `smass` |
+|---|---:|---:|---:|---:|---:|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| `s1-control-s2988` (ref, AdamW 1×) | 10.92 | 9.38 | 9.05 | — | — | — | 9.05 (14.5k) | 19.04 | 11.75 | 4.64 | 0.78 | 0.820 | 0.595 | 0.179 | — |
+| `s1-control-s2987` (ref, AdamW 1×) | 11.04 | 9.37 | 9.01 | — | — | — | 9.00 (14.5k) | 19.01 | 11.60 | 4.63 | 0.81 | 0.838 | 0.592 | 0.235 | — |
+| `s2b-adamw-lr6x-s2988` (AdamW 6×) | 8.02 | 6.84 | **6.34** | — | — | — | **6.29** (14.5k) | 14.07 | **8.06** | **2.79** | **0.43** | 0.884 | **0.821** | **0.240** | 0.584 |
+| `s2b-sf-lr6x-s2987` (SF 6×, s2987) | 8.73 | 7.04 | **6.37** | — | — | — | **6.37** (15k) | 13.85 | 8.17 | 3.00 | 0.47 | **0.898** | 0.779 | 0.457 | 0.299 |
+| `s2a-sf-lr6x-s2988` (SF 6×, 0→30k) | 8.44 | 6.94 | 6.33 | 6.01 | 5.79 | **5.62** | **5.61** (29.5k) | **12.38** | **7.12** | **2.57** | **0.41** | **0.918** | 0.840 | 0.457 | **0.071** |
+| `s2a-sf-lr10x-s2988` (SF 10×, 0→30k) | 7.95 | 6.94 | 6.49 | 6.23 | 6.05 | **6.07** | 6.05 (25k) | 12.85 | 7.85 | 3.12 | 0.48 | 0.849 | **0.844** | 0.262 | 0.320 |
+
+Independent fp32 forensic audit (uncompiled exact LPAP on `valA` and 256 unseen validation images `valB`),
+offline 32-image gathering footprints (fp32), and relative weight displacement from Stage 1/3/4 init:
+
+| Checkpoint | `valA` / `valB` | `c128B` / `c256B` / `c512B` / `llB` | `kept` / `pwac` | `maxP` (`>50` / `>80` / `dead`) | `bEnt` / `bMaxP` | `area` med / mean | `span` med / mean | `rms` (`pos`/`neg`) | `dW` enc / ren |
+|---|---:|---|---:|---|---|---:|---:|---|---:|
+| `s1-control-s2988` (`best`, 14.5k) | 9.05 / 8.93 | 19.12 / 11.40 / 4.42 / 0.80 | 0.822 / 0.609 | 0.35 (0 / 0 / 0) | 0.981 / 0.185 | 36.6 / 40.5 | 23.0 / 25.1 | 0.406 (0.135/0.089) | 5.4% / 9.7% |
+| `s2b-adamw-lr6x-s2988` (`best`, 14.5k) | 6.29 / **5.98** | 13.47 / 7.53 / 2.55 / **0.38** | 0.878 / 0.829 | **0.38 (0 / 0 / 1)** | **0.983 / 0.180** | 33.1 / 34.9 | 14.8 / 15.8 | 0.576 (0.124/0.169) | 15.0% / 21.7% |
+| `s2b-sf-lr6x-s2987` (`best`, 15k) | 6.36 / 6.06 | 13.30 / 7.61 / 2.85 / 0.48 | 0.900 / 0.790 | 0.73 (4 / 0 / 0) | 0.968 / 0.200 | 31.8 / 32.5 | 16.4 / 16.6 | 0.533 (0.105/0.149) | 15.1% / 24.7% |
+| `s2a-sf-lr6x-s2988` (`best`, 29.5k) | **5.62 / 5.26** | **11.69 / 6.54 / 2.40 / 0.40** | **0.923 / 0.853** | 0.76 (4 / 0 / 0) | 0.969 / 0.200 | **32.8 / 33.2** | **13.9 / 14.8** | 0.632 (0.138/0.148) | 20.3% / 33.4% |
+| `s2a-sf-lr10x-s2988` (`best`, 25k) | 6.06 / 5.71 | 12.42 / 7.21 / 2.73 / 0.46 | 0.863 / 0.843 | 0.45 (0 / 0 / 0) | 0.967 / 0.212 | 66.4 / 68.4 | 26.2 / 27.4 | 0.568 (0.170/0.130) | 27.2% / 41.5% |
+| `s2a-sf-lr10x-s2988` (`last`, 30k) | 6.09 / 5.71 | 12.23 / 7.25 / 2.88 / 0.48 | 0.852 / 0.852 | 0.48 (0 / 0 / 0) | 0.970 / 0.207 | 67.4 / 70.3 | 25.1 / 26.7 | 0.587 (0.192/0.124) | 29.9% / 45.8% |
+
+- **H10 confirmed (LR vs Schedule-Free):** raising LR to `1.68e-4` (6×) accounts for ~100% of the 15k gain.
+  Plain cosine AdamW 6× hit `6.29e-3` best (`valB = 5.98e-3`) / `6.34e-3` @15k, virtually identical to SF 6×
+  (`6.33e-3`, `valB = 6.03e-3`). Notably, the two optimizers select noticeably different coding regimes at the
+  same LR:
+  - *AdamW 6×* lands in the **tight local footprint** (`area med 33.1 / span med 14.8`) while keeping
+    **ultra-uniform support** (`ukl = 0.240`, `maxP = 0.38`, `0` sites >50%, `bEnt = 0.983`, `pwacc128 = 0.829`)
+    and sharper fine/lossless rates (`c512B = 2.55`, `llB = 0.38`). Its main instability is wild `signed_mass`
+    oscillation (peaking at `1.88` at step 5k and `0.58` at 15k) plus minor late-step bounce (`6.29 → 6.34`).
+  - *Schedule-Free 6×* achieves smoother monotone descent, tighter coarse-rate compression (`c128 = 13.65`,
+    `kept128 = 0.898`), and calm `signed_mass` (`0.013` on s2988), at the cost of higher `usage_kl` (`0.435`,
+    `maxP = 0.72`, 4 sites >50%).
+- **H11 confirmed (seed replication):** `s2b-sf-lr6x-s2987` hit `6.37e-3` @15k (`valB = 6.06e-3`, −29.3% vs
+  `s1-control-s2987`'s `9.01e-3`), reproducing `s2a-sf-lr6x-s2988` across every diagnostic (`kept128 0.900`,
+  `pwacc128 0.790`, `maxP 0.73` with 4 sites >50%, `bEnt 0.968`, `area/span med 31.8 / 16.4`, `dW 15.1% / 24.7%`).
+- **H12 split — decisive win for `sf-lr6x` (`5.61e-3` @29.5k, `valB = 5.26e-3`, −41.1% vs `s1-control`), `sf-lr10x`
+  rejected for long runs:**
+  - *`sf-lr6x` 15k → 30k:* resumed seamlessly with zero spike, dropped another **−11.3%** (`6.33 → 5.61` best /
+    `5.62` @30k), and is still descending steadily (`6.01 @20k → 5.79 @25k → 5.62 @30k`). Zero overfitting
+    (eval averaged weights `x` beat train iterate `y`: `5.62` vs `~5.85`), zero collapse drift (`maxP 0.72 → 0.76`,
+    still 4 sites >50%, `0 >80%`, `0 dead`, `support_entropy = 0.979`, `bEnt = 0.969`, `ukl 0.435 → 0.457`),
+    locked local footprint (`area med 32.8 / span med 13.9`), `kept128 = 0.923`, `pwacc128 = 0.853`, and balanced
+    signs (`pos/neg = 0.138 / 0.148`).
+  - *`sf-lr10x` 15k → 30k:* stalled after step 25k (`6.05 @25k → 6.10 @27.5k → 6.07 @30k`, `valB = 5.71e-3`,
+    +8.0% behind `lr6x`). Its train-vs-eval gap remained wide (`~6.5` train vs `6.07` val, noisy iterate `y` at
+    `2.8e-4`), its global footprint never escaped its separate basin (`area med 67.4 / span med 25.1`), `kept128`
+    eroded (`0.873 @17.5k → 0.849 @30k`), and `signed_mass` drifted from `0.007` (20k) to `0.324` (27.5k)
+    (`pos/neg = 0.192 / 0.124`, visibly reddening the energy maps and pushing effective `signed_mass` gradient
+    `0.052` above `image_l2`'s `0.042`).
+- **Decision:** adopt **Schedule-Free AdamW at `lr = 1.68e-4` (6×)** as the standard anytime AE optimizer baseline
+  (validated across 2 seeds and clean through 30k with no collapse and room to run further). Note for future
+  studies: (a) `sf-lr6x` has not plateaued at 30k; (b) `signed_mass` sensitivity at high LR (seen in both AdamW 6×
+  and SF 10×) is worth keeping an eye on; (c) AdamW 6×'s `ukl = 0.24` / `maxP = 0.38` vs SF 6×'s `ukl = 0.46` /
+  `maxP = 0.76` suggests that a small `side.usage_kl` term or hybrid schedule could combine SF's smoothness with
+  AdamW's support uniformity if ever needed.
+
 ## Planned (not pre-registered yet)
 
 - **S3: encoder steps × exploration.** A 2 × 2 design: encoder 4 / 8 steps (renderer 4) × no exploration / the
