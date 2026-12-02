@@ -1,14 +1,15 @@
-# Stage 5: autoencoder over all pairs (FOUNDATION §4.4–4.6, §5). v3: lr 2.8e-5, batch 64, 35k steps.
+# Stage 5: autoencoder over all pairs (FOUNDATION §4.4–4.6, §5; EXPERIMENTS.md S2b baseline).
 seed = 2987
 batch_size = 64
-optimizer = "adamw"          # "adamw" (cosine to run.steps) or "schedulefree" (anytime, Defazio et al. 2024)
-learning_rate = 2.8e-5
+optimizer = "schedulefree"   # "schedulefree" (anytime, Defazio et al. 2024) or "adamw" (cosine to run.steps)
+learning_rate = 1.68e-4
 warmup_steps = 500
-min_lr_ratio = 0.1
+min_lr_ratio = 0.1           # adamw cosine floor only
 max_grad_norm = 1.0
 compile = true
 bf16 = true                  # autocast for flow calls, surrogates and decoders; LPAP and losses stay fp32
 integration_steps = 4        # encoder and renderer Euler steps (stage 1 trained count)
+# encoder_steps = 8          # omitted: integration_steps; the renderer keeps integration_steps
 surrogate_weight = 0.05      # λ_s
 probe_weight = 0.05          # λ_d
 signed_mass_weight = 0.0     # λ_m: monitor only (FOUNDATION §4.5); v3 used 0.01
@@ -23,14 +24,6 @@ gallery_count = 16
 residual_share = 0.0         # 1 − kept_share: the energy LPAP drops
 probe_ce_live = 0.0          # probe CE through live (a, w): make the code decodable
 usage_kl = 0.0               # KL(per-coordinate power ‖ uniform): anti fixed-support collapse
-
-# Exploration knobs (EXPERIMENTS.md); these defaults = plain AE.
-[explore]
-noise_sigma = 0.0            # σ0 (linear) or σ_max (gradient-driven) of relative noise on the energy
-noise_decay_steps = 0        # linear mode: decay σ0 → 0 over these steps
-noise_mode = "linear"        # "linear" | "grad_norm" | "grad_snr"
-noise_half_life = 0.0        # grad_norm / grad_snr: EMA half-life h in steps (β = 2^(-1/h))
-# encoder_steps = 8          # omitted: integration_steps; the renderer keeps integration_steps
 
 [run]
 steps = 35000

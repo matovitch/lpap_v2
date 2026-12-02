@@ -8,7 +8,6 @@ detached inputs.
 
 from __future__ import annotations
 
-from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -44,7 +43,6 @@ from lpap.stages.flow import learning_rate, load_field, top_share
 RUN = "ae"
 GROUPS = ("encoder", "renderer", "surrogates", "decoders")
 OPTIMIZERS = ("adamw", "schedulefree")
-NOISE_MODES = ("linear", "grad_norm", "grad_snr")
 FOOTPRINT_SITES = 16  # energy coordinates probed per image for the gathering footprint
 
 
@@ -90,101 +88,6 @@ class SideTerms:
 
 
 @dataclass(frozen=True)
-class Explore:
-    """Exploration knobs (EXPERIMENTS.md). Defaults (0, 0, "linear", 0, None) = the plain AE.
-
-    Relative noise on the energy (training only): ``x̃ = x + σ·rms(x)·ε`` with ``rms`` kept live so encoder
-    and renderer optimize the same noisy objective. ``noise_mode`` selects how ``σ`` evolves:
-    - ``linear``: decays linearly from ``noise_sigma`` to 0 over ``noise_decay_steps``.
-    - ``grad_norm``: anytime EMA (half-life ``noise_half_life``) of encoder ``‖g‖``, ``σ = σ_max · ema / peak``.
-    - ``grad_snr``: anytime EMA directional SNR ``‖EMA(g)‖ / EMA(‖g‖) ∈ [0, 1]``, ``σ = σ_max · snr``.
-    """
-
-    noise_sigma: float
-    noise_decay_steps: int
-    noise_mode: str
-    noise_half_life: float
-    encoder_steps: int | None  # None: ``integration_steps``; the renderer always uses ``integration_steps``
-
-    def sigma(self, step: int) -> float:
-        if self.noise_mode != "linear" or self.noise_sigma <= 0 or self.noise_decay_steps <= 0:
-            return 0.0
-        return self.noise_sigma * max(0.0, 1.0 - step / self.noise_decay_steps)
-
-
-def add_relative_noise(energy: torch.Tensor, sigma: float) -> torch.Tensor:
-    """``x + σ · rms(x) · ε`` with ``rms`` live (reparameterized) to avoid detached-scale inflation."""
-    if sigma <= 0:
-        return energy
-    rms = energy.square().mean(-1, keepdim=True).add(1e-12).sqrt()
-    return energy + sigma * rms * torch.randn_like(energy)
-
-
-class NoiseController:
-    """Stateful relative-noise controller for linear and gradient-driven anytime schedules."""
-
-    def __init__(self, explore: Explore) -> None:
-        if explore.noise_mode not in NOISE_MODES:
-            raise ValueError(f"unknown noise_mode {explore.noise_mode!r}; expected one of {NOISE_MODES}")
-        if explore.noise_mode != "linear" and explore.noise_sigma > 0 and explore.noise_half_life <= 0:
-            raise ValueError(f"noise_mode={explore.noise_mode!r} requires noise_half_life > 0")
-        self.explore = explore
-        self.beta = 2.0 ** (-1.0 / explore.noise_half_life) if explore.noise_half_life > 0 else 0.0
-        self.norm_ema = 0.0
-        self.norm_max = 0.0
-        self.ratio = 1.0
-        self.grad_ema: list[torch.Tensor] | None = None
-
-    def sigma(self, step: int) -> float:
-        if self.explore.noise_sigma <= 0:
-            return 0.0
-        if self.explore.noise_mode == "linear":
-            return self.explore.sigma(step)
-        return self.explore.noise_sigma * self.ratio
-
-    def observe(self, params: Iterable[nn.Parameter]) -> float:
-        """Record clipped pre-step encoder gradients and return their L2 norm."""
-        grads = [p.grad.detach().float() for p in params if p.grad is not None]
-        if not grads:
-            return 0.0
-        grad_norm = float(torch.linalg.vector_norm(torch.stack([g.norm() for g in grads])))
-        mode = self.explore.noise_mode
-        if self.explore.noise_sigma <= 0 or mode == "linear":
-            return grad_norm
-        if mode == "grad_norm":
-            # Zero-init without bias correction: ramps smoothly over O(h) steps so early gradient spikes
-            # do not freeze norm_max and collapse σ in the first hundred steps.
-            self.norm_ema = self.beta * self.norm_ema + (1.0 - self.beta) * grad_norm
-            self.norm_max = max(self.norm_max, self.norm_ema)
-            self.ratio = self.norm_ema / self.norm_max if self.norm_max > 0 else 1.0
-        elif mode == "grad_snr":
-            if self.grad_ema is None:
-                self.grad_ema = [g * (1.0 - self.beta) for g in grads]
-            else:
-                torch._foreach_mul_(self.grad_ema, self.beta)
-                torch._foreach_add_(self.grad_ema, grads, alpha=1.0 - self.beta)
-            self.norm_ema = self.beta * self.norm_ema + (1.0 - self.beta) * grad_norm
-            ema_norm = float(torch.linalg.vector_norm(torch.stack([m.norm() for m in self.grad_ema])))
-            self.ratio = min(1.0, ema_norm / self.norm_ema) if self.norm_ema > 0 else 1.0
-        return grad_norm
-
-    def state_dict(self) -> dict[str, Any]:
-        return {
-            "norm_ema": self.norm_ema,
-            "norm_max": self.norm_max,
-            "ratio": self.ratio,
-            "grad_ema": None if self.grad_ema is None else [m.detach().cpu().clone() for m in self.grad_ema],
-        }
-
-    def load_state_dict(self, state: dict[str, Any], device: torch.device) -> None:
-        self.norm_ema = float(state["norm_ema"])
-        self.norm_max = float(state["norm_max"])
-        self.ratio = float(state["ratio"])
-        saved = state.get("grad_ema")
-        self.grad_ema = None if saved is None else [m.to(device=device, dtype=torch.float32).clone() for m in saved]
-
-
-@dataclass(frozen=True)
 class AEStageConfig:
     seed: int
     batch_size: int
@@ -196,13 +99,13 @@ class AEStageConfig:
     compile: bool
     bf16: bool
     integration_steps: int
+    encoder_steps: int | None  # None: ``integration_steps``; the renderer always uses ``integration_steps``
     surrogate_weight: float
     probe_weight: float
     signed_mass_weight: float
     signed_mass_tau: float
     surrogate_gradient: bool
     side: SideTerms
-    explore: Explore
     validation_batch_size: int
     validation_batch_count: int
     gallery_count: int
@@ -272,7 +175,6 @@ class AETask:
             )
         else:
             self.optimizer = torch.optim.AdamW(self.modules.parameters(), lr=config.learning_rate)
-        self.noise = NoiseController(config.explore)
         self.generator = torch.Generator().manual_seed(config.seed)
         self.step = 0
         self.validation_images = images.validation_batches(config.validation_batch_size, config.validation_batch_count)
@@ -311,7 +213,7 @@ class AETask:
         return torch.autocast(self.device.type, dtype=torch.bfloat16, enabled=self.config.bf16)
 
     def _encode(self, image: torch.Tensor) -> torch.Tensor:
-        steps = self.config.explore.encoder_steps or self.config.integration_steps
+        steps = self.config.encoder_steps or self.config.integration_steps
         return integrate(self.run_encoder, image, t0=-1.0, t1=0.0, steps=steps, bf16=self.config.bf16).squeeze(1)
 
     def _render(self, decoded: list[torch.Tensor]) -> list[torch.Tensor]:
@@ -382,22 +284,18 @@ class AETask:
         return decoded, terms, side
 
     def _forward(
-        self, image: torch.Tensor, *, train: bool, noise: float = 0.0
+        self, image: torch.Tensor, *, train: bool
     ) -> tuple[torch.Tensor, dict[str, torch.Tensor], list, dict[str, torch.Tensor]]:
-        """``metrics["loss"]`` is the main objective (§4.6); side terms come back live, mean over lossy pairs.
-
-        ``noise``: relative σ of the exploration noise on the energy seen by LPAP and the renderer.
-        """
+        """``metrics["loss"]`` is the main objective (§4.6); side terms come back live, mean over lossy pairs."""
         config = self.config
         energy = self._encode(image)
-        seen = add_relative_noise(energy, noise)
         decoded, metrics = [], {}
         pair_sides: list[dict[str, torch.Tensor]] = []
         for name, geometry in self.geometries.items():
             if geometry.is_lossless:
-                decoded.append(seen)
+                decoded.append(energy)
                 continue
-            pair_decoded, terms, pair_side = self._lossy(name, seen, train=train)
+            pair_decoded, terms, pair_side = self._lossy(name, energy, train=train)
             decoded.append(pair_decoded)
             pair_sides.append(pair_side)
             metrics.update({f"{key}_{name}": value for key, value in terms.items()})
@@ -436,8 +334,7 @@ class AETask:
             for group in self.optimizer.param_groups:
                 group["lr"] = rate
         image = self.images.sample_train(self.config.batch_size, self.generator)
-        noise = self.noise.sigma(self.step)
-        _, metrics, _, side = self._forward(image, train=True, noise=noise)
+        _, metrics, _, side = self._forward(image, train=True)
         self.optimizer.zero_grad(set_to_none=True)
         # Side terms reach the encoder only by construction (§4.7), so one backward serves both.
         side_loss = self._side_loss(side)
@@ -446,8 +343,6 @@ class AETask:
             metrics["loss"] = metrics["loss"] + side_loss
         metrics["loss"].backward()
         grad_norm = torch.nn.utils.clip_grad_norm_(self.modules.parameters(), self.config.max_grad_norm)
-        # Observe encoder gradients strictly BEFORE optimizer.step(): AdamWScheduleFree divides p.grad in-place.
-        encoder_grad_norm = self.noise.observe(self.encoder.parameters())
         self.optimizer.step()
         if self.config.optimizer == "schedulefree":
             rate = float(self.optimizer.param_groups[0]["scheduled_lr"])
@@ -455,9 +350,7 @@ class AETask:
         return {
             **{name: value.detach() for name, value in metrics.items()},
             "grad_norm": grad_norm,
-            "encoder_grad_norm": encoder_grad_norm,
             "lr": rate,
-            "noise_sigma": noise,
         }
 
     @torch.no_grad()
@@ -480,7 +373,7 @@ class AETask:
     def footprint(self) -> dict[str, float]:
         """Gathering footprint of the live encoder (eager, fp32) next to its stage-1 reference."""
         self._set_eval_mode()
-        steps = self.config.explore.encoder_steps or self.config.integration_steps
+        steps = self.config.encoder_steps or self.config.integration_steps
 
         def encode(image: torch.Tensor) -> torch.Tensor:
             return integrate(self.encoder, image, t0=-1.0, t1=0.0, steps=steps, bf16=False).squeeze(1)
@@ -538,7 +431,6 @@ class AETask:
         return {
             "modules": self.modules.state_dict(),
             "optimizer": self.optimizer.state_dict(),
-            "noise": self.noise.state_dict(),
             "generator": self.generator.get_state(),
             "step": self.step,
         }
@@ -546,8 +438,6 @@ class AETask:
     def load_state_dict(self, state: dict[str, Any]) -> None:
         self.modules.load_state_dict(state["modules"])
         self.optimizer.load_state_dict(state["optimizer"])
-        if "noise" in state:
-            self.noise.load_state_dict(state["noise"], self.device)
         self.generator.set_state(state["generator"])
         self.step = state["step"]
 
