@@ -891,6 +891,34 @@ against our already-completed baseline `s4-soft-decrms-off-s2987` (`schedulefree
   (not raw `probe_ce` magnitude, which changes scale under $a^2$ vs $|a|$). **Decision:** adopt `ce_weight_power = 2.0`
   if it improves `valB` soft L2 (especially `dec_pen`) without hurting `kept_share` or support entropy (`bEnt128 ≥ 0.95`).
 
+### `s5-combo-s2987` 15k Results (2026-12-03, molab RTX PRO 6000, commit `7929bf8`)
+
+**Matched Stage-3 & Stage-4 teachers (uploaded to `matovitch/lpap-v2-runs`):**
+- `surrogate-ce2-{c128_k16,c256_k24,c512_k32}` (`p = 2`): `ce = 0.1795 / 0.1507 / 0.0840`, `w_acc = 0.9062 / 0.9187 / 0.9441`.
+- `decoder-raw-nopos-ce2-{c128_k16,c256_k24,c512_k32}` (`rms=off, pos=off, p=2`): `ce = 1.9083 / 1.1377 / 0.4409`,
+  `acc = 0.2311 / 0.4295 / 0.7238`, `w_acc = 0.2466 / 0.4531 / 0.7442` (matching `decoder-raw-*` with `pos=on, p=1`).
+
+**Validation trajectory (`valA` from `log.sqlite`, L2 ×1e-3, seed `2987`):**
+
+| Step | `s4-soft-decrms-off` (SF, pos=on, p=1) | `s5-combo` (const AdamW, pos=off, p=2) | `s5-combo` (`c128 / c256 / c512 / ll`) | `area / span` | `kept128` | `pw128` | `ukl` | `sMass` |
+|---:|---:|---:|---|---:|---:|---:|---:|---:|
+| 2,000 | 9.777 | **8.201** (−16.1%) | `17.64 / 10.34 / 3.91 / 0.91` | 30.0 / 15.2 | 0.805 | 0.583 | 0.261 | 0.020 |
+| 5,000 | 7.149 | **6.485** (−9.3%) | `14.26 / 8.19 / 2.95 / 0.53` | 25.6 / 13.5 | 0.871 | 0.705 | 0.339 | 0.003 |
+| 10,000 | 5.985 | **5.726** (−4.3%) | `12.67 / 7.26 / 2.58 / 0.39` | 24.5 / 12.7 | 0.889 | 0.778 | 0.322 | 0.163 |
+| 14,000 (best) | 5.572 | **5.413** (−2.9%) | `12.09 / 6.80 / 2.43 / 0.34` | 24.4 / 12.3 | — | — | 0.337 | 0.324 |
+| 15,000 | 5.505 | **5.441** (−1.2%) | `12.10 / 6.78 / 2.45 / 0.43` | 27.5 / 13.6 | 0.891 | 0.792 | 0.343 | 0.253 |
+
+*(Reference `s4-soft-decrms-off-s2987` @ 15k: `12.92 / 6.73 / 2.07 / 0.30`, `area/span = 20.5/11.3`, `kept128 = 0.887`,
+`pw128 = 0.777`, `ukl = 0.402`, `sMass = 0.057`.)*
+
+- **Key observations at 15k:** Strong early speed (−16% @2k, −9% @5k) and a **−6.3% win on `c128`** (`12.10` vs `12.92`,
+  `pAcc +1.7pp`), offset by **+18.4% worse `c512`** (`2.45` vs `2.07`), **+43% worse `lossless`** (`0.43` vs `0.30`),
+  wider/noisier footprints (`area 24.4–27.5` vs `20.5`), and constant-LR AdamW validation bounce (including a transient
+  `sMass = 2.325` / `valA = 6.005` spike at 13.5k that recovered to `5.413` at 14k).
+- **Next (`s5-combo-65k`):** Resuming `s5-combo-s2987` 15k → 65k (~4.9h on RTX PRO 6000) to compare directly against
+  `s4-soft-decrms-off-s2987` @ 65k (`valA 4.489e-3`) and see whether constant-LR AdamW plateaus on its noise floor or
+  keeps pushing `c128` ahead.
+
 ## Planned (not pre-registered yet)
 
 - **S3: encoder steps × exploration.** A 2 × 2 design: encoder 4 / 8 steps (renderer 4) × no exploration / the

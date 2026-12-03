@@ -152,6 +152,23 @@ S5_COMBO = [
     ),
 ]
 
+# S5 combo 65k continuation: resume s5-combo-s2987 from 15k → 65k (~4.9h on RTX PRO 6000) to compare directly
+# against s4-soft-decrms-off-s2987 @ 65k (valA 4.489e-3).
+S5_COMBO_65K = [
+    _arm(
+        "s5",
+        "combo",
+        2987,
+        stop_at=65000,
+        optimizer="adamw",
+        lr=1.68e-4,
+        model_overrides={"decoder.rms_eps": None, "decoder.position": False},
+        min_lr_ratio=1.0,
+        ce_weight_power=2.0,
+        **{"run.budget_minutes": 360},
+    ),
+]
+
 STUDIES: dict[str, list[Arm]] = {
     "s2b-mixed": S2B_MIXED,
     "s3-decrms": S3_DECRMS,
@@ -161,4 +178,5 @@ STUDIES: dict[str, list[Arm]] = {
     "s4c-off-100k": S4C_OFF_100K,
     "s5-simplify-ce2": S5_SIMPLIFY_CE2,
     "s5-combo": S5_COMBO,
+    "s5-combo-65k": S5_COMBO_65K,
 }

@@ -459,8 +459,9 @@ def ae_train(ae_button, ae_cfg, ae_stage, geometries, image_set, mo, model_confi
 def study_config(mo):
     from lpap import experiments
 
-    study_name = "s5-combo"
+    study_name = "s5-combo-65k"
     study_arms = experiments.STUDIES[study_name]
+    study_shutdown = mo.ui.checkbox(value=False, label="Shut down marimo session when study finishes")
     study_button = mo.ui.run_button(label=f"Run study {study_name}")
     mo.vstack(
         [
@@ -473,33 +474,68 @@ def study_config(mo):
             mo.ui.table(
                 [{"run": arm.run, **arm.model_overrides, **arm.overrides} for arm in study_arms], selection=None
             ),
+            study_shutdown,
             study_button,
         ]
     )
-    return study_arms, study_button
+    return study_arms, study_button, study_shutdown
 
 
 @app.cell
 def study_train(
-    ae_stage, geometries, image_set, mo, model_config, progress_view, store, study_arms, study_button, torch
+    ae_stage,
+    geometries,
+    image_set,
+    mo,
+    model_config,
+    progress_view,
+    store,
+    study_arms,
+    study_button,
+    study_shutdown,
+    torch,
 ):
     import gc as _gc
+    from time import sleep as _sleep
+    from urllib import request as _urllib_request
 
     from lpap.runtime.config import load as _load  # fresh after --hot (the session cell keeps the old one)
     from lpap.runtime.config import load_model as _load_model
 
     mo.stop(not study_button.value, mo.md("_Press **Run study**. Interrupt the kernel to save and stop._"))
     study_results = {}
-    for _arm in study_arms:
-        _model = _load_model(_arm.model_overrides) if _arm.model_overrides else model_config
-        _config = _load(ae_stage.AEStageConfig, "ae", _arm.overrides)
-        _result = ae_stage.train(_model, _config, geometries, image_set, store, progress_view(_arm.run), name=_arm.run)
-        study_results[_arm.run] = (_result.step, _result.reason, _result.best)
-        torch._dynamo.reset()
-        _gc.collect()
-        torch.cuda.empty_cache()
-        if _result.reason in ("interrupt", "budget"):
-            break
+    _interrupted = False
+    try:
+        for _arm in study_arms:
+            _model = _load_model(_arm.model_overrides) if _arm.model_overrides else model_config
+            _config = _load(ae_stage.AEStageConfig, "ae", _arm.overrides)
+            _result = ae_stage.train(
+                _model, _config, geometries, image_set, store, progress_view(_arm.run), name=_arm.run
+            )
+            study_results[_arm.run] = (_result.step, _result.reason, _result.best)
+            torch._dynamo.reset()
+            _gc.collect()
+            torch.cuda.empty_cache()
+            if _result.reason == "interrupt":
+                _interrupted = True
+                break
+            if _result.reason == "budget":
+                break
+    finally:
+        if study_shutdown.value and not _interrupted:
+            _sleep(2.0)
+            try:
+                _args = open("/proc/1/cmdline").read().split("\x00")
+                _port = _args[_args.index("--port") + 1] if "--port" in _args else "8080"
+                _headers = {}
+                if "--token-password" in _args:
+                    _headers["Authorization"] = f"Bearer {_args[_args.index('--token-password') + 1]}"
+                _req = _urllib_request.Request(
+                    f"http://127.0.0.1:{_port}/api/kernel/shutdown", data=b"", headers=_headers, method="POST"
+                )
+                _urllib_request.urlopen(_req, timeout=10).read()
+            except Exception as _err:
+                print(f"auto-shutdown failed: {_err}")
     study_results
     return (study_results,)
 
