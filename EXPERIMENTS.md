@@ -569,6 +569,82 @@ offline 32-image gathering footprints (fp32), and relative weight displacement f
 - **Decision rule:** if `valA ≤ ~6.4e-3` at 15k with clean footprints and no collapse, lock RMS-normalized
   `Decoder` as permanent baseline and optionally promote to 30k+ or test next architectural levers.
 
+### S3 results (completed 2026-12-02, RTX PRO 6000)
+
+Paired comparison at 15k steps against the pre-RMS-norm baselines (`valA` from `log.sqlite`; `valB`, support,
+and 32-image footprints from independent fp32 audit on `best.pt`):
+
+| arm | `valA` L2 | `valB` L2 | `c128 / c256 / c512 / ll` (`valB`, ×1e-3) | `kept128` | `pwacc128` | `usage_kl` | `maxP` | `area` mean/med | `span` mean/med | `rms` |
+| --- | ---: | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `s3-decrms-sf-lr6x-s2988` | **7.00** | **6.70** | `14.58 / 8.50 / 3.21 / 0.52` | 0.864 | 0.758 | 0.240 | 0.33 | 60.4 / 52.8 | 29.8 / 28.2 | 0.542 |
+| `s2a-sf-lr6x-s2988` (no RMS) | **6.33** | **6.03** | `13.21 / 7.57 / 2.86 / 0.48` | 0.898 | 0.782 | 0.435 | 0.72 | 29.5 / 25.4 | 13.8 / 12.3 | 0.538 |
+| `s2b-sf-lr6x-s2987` (no RMS) | **6.37** | **6.06** | `13.29 / 7.61 / 2.85 / 0.48` | 0.900 | 0.790 | 0.457 | 0.71 | 32.5 / 31.8 | 16.6 / 16.4 | 0.538 |
+| `s2a-sf-lr10x-s2988` (no RMS) | 6.55 | 6.26 | `13.99 / 7.82 / 2.89 / 0.36` | 0.875 | 0.773 | 0.323 | 0.48 | 69.2 / 63.4 | 28.6 / 27.0 | 0.562 |
+
+**Forensic audit & mechanism:**
+- **H13 falsified (+10.5% `valA`, +11.1% `valB`), but not because the decoder got worse.** Oracle-probe
+  decomposition on unseen `valB`:
+  - `s3-decrms`: `c128 actual 14.58 | oracle 10.96 | dec_penalty +3.62`; `c256 8.50 | 6.03 | +2.47`; `c512 3.21 | 1.80 | +1.41`.
+  - `s2b-sf-lr6x-s2987`: `c128 actual 13.29 | oracle 9.74 | dec_penalty +3.55`; `c256 7.61 | 5.14 | +2.47`; `c512 2.85 | 1.50 | +1.35`.
+  - **83–100% of the L2 gap is already in `oracle_probes`**, while decoder penalty is identical.
+- **Basin split at step 2k–4k:** `s3-decrms` tracked `s2a-sf-lr6x` through step 2k, then crossed onto the
+  **global-footprint plateau** (`area = 60.4/52.8`, `span = 29.8/28.2`, overlapping `s2a-sf-lr10x` rather than
+  the local basin `area ≈ 30, span ≈ 14–16`). `usage_kl` grew at half the rate (`0.240` vs `0.435–0.457`).
+  `energy_rms` still drifted identically (`0.542` vs `0.538`) because `Renderer` is unnormalized, and relative
+  weight displacements `dW` (`enc 15.1%, ren 24.2%, dec 15.9%, sur 22.3%`) matched `s2a-sf-lr6x` within 0.2%.
+- **Single-seed ambiguity:** `s2b-sf-lr6x-s2987` (no RMS) also spiked to `area = 55.2, span = 48.9` at step
+  4–5k before collapsing back to the local basin during steps 7k–10k (`area 42.3, span 24.7` at 10k). With
+  `n = 1`, we cannot separate a systematic Decoder-RMS effect from stochastic ridge crossing near step 2k–4k.
+
+---
+
+## S4: CE-only decoders + soft scatter × Decoder RMS norm (`s4-soft-decrms`, pre-registered 2026-12-03)
+
+**Architectural cleanup before S4 (`9617e85`):**
+1. **CE-only decoder weight updates (`decoder_through`):** `image_l2` still flows *through* the decoder to update
+   `encoder` and `renderer`, while `decoders` update strictly on `probe_ce` (matching `surrogates` on
+   `surrogate_ce`). In S2–S3, `0.05 * grad_probe_ce_decoders` already dominated `grad_image_l2_decoders` by
+   2×–7×; separating them removes the conflicting `image_l2` pull on decoder weights.
+2. **Pure soft scatter in `decoded_energy`:** replaces hard argmax scatter + split probe ST with plain-autograd
+   soft scatter `x_hat[i] = Σ_b a_b · P(p = probe(i) | a, d)_b` over the collision set `S(b, d_b)`. Forward-valid
+   at inference (decoder computes `softmax(ℓ_b)` from `(a, d)`), passes decoder uncertainty smoothly to the
+   renderer, and keeps `probe_ce` as a strictly proper scoring rule for the conditional expectation `E[x_kept | a, d]`.
+   Zero-shot `valA` check on step-0 teachers cut **76% of the `c128` decoder penalty** (`74.18 → 69.97`, oracle
+   `68.62`; `c256: 58.14 → 53.83`; `c512: 20.51 → 19.34`) and improved hard-trained `s3-decrms @ 15k` zero-shot on
+   `c512` (`3.39 → 3.07`, −9.4%).
+
+**Question:** Under CE-only decoders + soft scatter, does Decoder RMS norm (`rms_eps = 1e-6` vs `None`)
+systematically select the global-footprint basin (or improve/hurt L2 and compressibility), or was S3 a
+single-seed ridge crossing?
+
+**Setup:**
+- `DecoderConfig.rms_eps: float | None` toggles amplitude RMS normalization.
+- `rms = on` (`rms_eps = 1e-6`) reuses the existing HF Stage-4 teachers `decoder-{c128_k16,c256_k24,c512_k32}`.
+- `rms = off` (`rms_eps = None`) trains matched Stage-4 teachers `decoder-raw-{c128_k16,c256_k24,c512_k32}` on
+  the exact same Stage-2 bank and seeds.
+- Horizon: **10k steps per arm** (with a mid-run readout at 6k). Historical S2b trajectories showed `s2b-sf-lr6x-s2987`
+  still had `area = 54.2, span = 40.6` at 6k and only collapsed to the local basin by 10k (`area = 42.3, span = 24.7`),
+  whereas `s3-decrms` stayed flat (`area = 64.4, span = 33.7`), making 10k the minimum reliable basin readout.
+
+**Arms (`s4-soft-decrms`, 2×2 paired = 4 × 10k ≈ 3.7h in one fresh RTX PRO 6000 molab session):**
+- `s4-soft-decrms-on-s2988`: `decoder.rms_eps = 1e-6`, SF AdamW `lr = 1.68e-4`, seed `2988`, 10k steps.
+- `s4-soft-decrms-off-s2988`: `decoder.rms_eps = None`, SF AdamW `lr = 1.68e-4`, seed `2988`, 10k steps.
+- `s4-soft-decrms-on-s2987`: `decoder.rms_eps = 1e-6`, SF AdamW `lr = 1.68e-4`, seed `2987`, 10k steps.
+- `s4-soft-decrms-off-s2987`: `decoder.rms_eps = None`, SF AdamW `lr = 1.68e-4`, seed `2987`, 10k steps.
+
+**Predictions & decision rules (written before running):**
+- **H14a (soft scatter gain):** Both `on` and `off` beat their hard-scatter S2a/S2b/S3 counterparts at 10k
+  (`valA < 6.94e-3` in the local basin, `< 7.58e-3` in the global basin) thanks to uncertainty-aware soft scatter
+  and clean CE-only decoder updates.
+- **H14b (RMS basin test):**
+  - If **both `on` arms land global** (`area > 55, span > 28`) and **both `off` arms land local** (`area < 45,
+    span < 25`) at 10k → Decoder RMS norm causally pushes Stage 5 into the global basin; drop Decoder RMS norm.
+  - If **both `on` and `off` match basin** (both local or mixed by seed rather than by RMS) → S3 was ridge
+    stochasticity (or fixed by CE-only + soft scatter); pick whichever of `on`/`off` wins on `valB` L2,
+    compressibility (`kept128`), and stability.
+  - Inspect step 6k and step 10k trajectories (`gather_area`, `gather_span`, `usage_kl`, `image_l2`, `oracle_probes`)
+    in both cases.
+
 ## Planned (not pre-registered yet)
 
 - **S3: encoder steps × exploration.** A 2 × 2 design: encoder 4 / 8 steps (renderer 4) × no exploration / the

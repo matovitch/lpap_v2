@@ -28,6 +28,15 @@ def test_amplitudes_are_scale_normalised():
     assert zeros.grad is not None and torch.isfinite(zeros.grad).all()
 
 
+def test_rms_eps_none_disables_scale_normalisation():
+    torch.manual_seed(0)
+    geometry = PairGeometry(PairSpec("t", 16, 4, 1), 64)
+    raw = Decoder(geometry, DecoderConfig(hidden_dim=16, layer_count=2, head_count=2, rms_eps=None))
+    amplitudes = torch.randn(2, 16)
+    weights = torch.nn.functional.one_hot(torch.randint(0, 4, (2, 16)), 4).float()
+    assert not torch.allclose(raw(amplitudes, weights), raw(7.0 * amplitudes, weights), atol=1e-4)
+
+
 def test_dib_weights_select_the_source_lane_embedding():
     torch.manual_seed(0)
     geometry = PairGeometry(PairSpec("t", 16, 4, 1), 64)

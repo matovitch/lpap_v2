@@ -331,13 +331,14 @@ def decoder_config(geometries, load, mo, to_dict):
         "c512_k32": {"batch_size": 256, "learning_rate": 1.4e-3, "run.steps": 3750},
     }
     decoder_cfg = load(decoder_stage.DecoderStageConfig, "decoder", {})
+    decoder_rms_norm = mo.ui.checkbox(value=True, label="Decoder RMS norm (uncheck to train decoder-raw-*)")
     decoder_button = mo.ui.run_button(label="Train decoders")
     mo.vstack(
         [
             mo.md(f"""
     ## 4. Decoders
 
-    One run `decoder-<pair>` per lossy pair ({", ".join(decoder_pairs)}). Exact LPAP
+    One run `decoder[-raw]-<pair>` per lossy pair ({", ".join(decoder_pairs)}). Exact LPAP
     codes provide inputs and probe targets; `|a*|`-weighted probe CE trains only
     the decoder. Per-pair batch/LR/step settings match v3's ~960k-sample budget.
     """),
@@ -349,10 +350,11 @@ def decoder_config(geometries, load, mo, to_dict):
                     for name, settings in decoder_pair_settings.items()
                 )
             ),
+            decoder_rms_norm,
             decoder_button,
         ]
     )
-    return decoder_button, decoder_cfg, decoder_pair_settings, decoder_pairs, decoder_stage
+    return decoder_button, decoder_cfg, decoder_pair_settings, decoder_pairs, decoder_rms_norm, decoder_stage
 
 
 @app.cell
@@ -361,16 +363,19 @@ def decoder_train(
     decoder_cfg,
     decoder_pair_settings,
     decoder_pairs,
+    decoder_rms_norm,
     decoder_stage,
     energy_bank,
     geometries,
     load,
+    load_model,
     mo,
     model_config,
     progress_view,
     store,
 ):
     mo.stop(not decoder_button.value, mo.md("_Press **Train decoders**. Interrupt the kernel to save and stop._"))
+    _model = model_config if decoder_rms_norm.value else load_model({"decoder.rms_eps": None})
     decoder_results = {}
     for _pair in decoder_pairs:
         _config = load(
@@ -378,10 +383,9 @@ def decoder_train(
             "decoder",
             {**decoder_pair_settings[_pair], "seed": 456 + decoder_pairs.index(_pair)},
         )
-        _result = decoder_stage.train(
-            model_config, _config, geometries[_pair], energy_bank, store, progress_view(f"decoder {_pair}")
-        )
-        decoder_results[_pair] = _result.last_validation
+        _label = decoder_stage.run_name(_pair, rms_eps=_model.decoder.rms_eps)
+        _result = decoder_stage.train(_model, _config, geometries[_pair], energy_bank, store, progress_view(_label))
+        decoder_results[_label] = _result.last_validation
         if _result.reason == "interrupt":
             break
     decoder_results
@@ -424,7 +428,7 @@ def ae_train(ae_button, ae_cfg, ae_stage, geometries, image_set, mo, model_confi
 def study_config(mo):
     from lpap import experiments
 
-    study_name = "s3-decrms"
+    study_name = "s4-soft-decrms"
     study_arms = experiments.STUDIES[study_name]
     study_button = mo.ui.run_button(label=f"Run study {study_name}")
     mo.vstack(
@@ -435,7 +439,9 @@ def study_config(mo):
     Study `{study_name}`: {len(study_arms)} fresh AE runs in sequence, each to its rung (`run.stop_at`).
     Finished arms are skipped (resume at target). Interrupt = save the current arm and stop the queue.
     """),
-            mo.ui.table([{"run": arm.run, **arm.overrides} for arm in study_arms], selection=None),
+            mo.ui.table(
+                [{"run": arm.run, **arm.model_overrides, **arm.overrides} for arm in study_arms], selection=None
+            ),
             study_button,
         ]
     )
@@ -449,14 +455,14 @@ def study_train(
     import gc as _gc
 
     from lpap.runtime.config import load as _load  # fresh after --hot (the session cell keeps the old one)
+    from lpap.runtime.config import load_model as _load_model
 
     mo.stop(not study_button.value, mo.md("_Press **Run study**. Interrupt the kernel to save and stop._"))
     study_results = {}
     for _arm in study_arms:
+        _model = _load_model(_arm.model_overrides) if _arm.model_overrides else model_config
         _config = _load(ae_stage.AEStageConfig, "ae", _arm.overrides)
-        _result = ae_stage.train(
-            model_config, _config, geometries, image_set, store, progress_view(_arm.run), name=_arm.run
-        )
+        _result = ae_stage.train(_model, _config, geometries, image_set, store, progress_view(_arm.run), name=_arm.run)
         study_results[_arm.run] = (_result.step, _result.reason, _result.best)
         torch._dynamo.reset()
         _gc.collect()

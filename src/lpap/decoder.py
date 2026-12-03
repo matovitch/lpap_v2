@@ -17,7 +17,7 @@ class DecoderConfig:
     hidden_dim: int
     layer_count: int
     head_count: int
-    rms_eps: float
+    rms_eps: float | None
 
 
 class Decoder(nn.Module):
@@ -47,10 +47,12 @@ class Decoder(nn.Module):
         amplitudes: Float[torch.Tensor, "batch c"],
         dib_weights: Float[torch.Tensor, "batch c k"],
     ) -> Float[torch.Tensor, "batch c p"]:
-        rms = amplitudes.square().mean(dim=-1, keepdim=True).add(self.rms_eps).sqrt()
+        if self.rms_eps is not None:
+            rms = amplitudes.square().mean(dim=-1, keepdim=True).add(self.rms_eps).sqrt()
+            amplitudes = amplitudes / rms
         lanes = self.source_lane(self.source_lanes)
         hidden = (
-            self.amplitude((amplitudes / rms).unsqueeze(-1))
+            self.amplitude(amplitudes.unsqueeze(-1))
             + torch.einsum("bck,ckh->bch", dib_weights.to(lanes.dtype), lanes)
             + self.dib(dib_weights.to(self.dib.weight.dtype))
             + self.position

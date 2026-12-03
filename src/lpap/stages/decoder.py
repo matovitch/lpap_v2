@@ -19,8 +19,8 @@ from lpap.runtime.run import BEST, ProgressFn, RunConfig, RunResult, run
 from lpap.stages.flow import learning_rate
 
 
-def run_name(pair: str) -> str:
-    return f"decoder-{pair}"
+def run_name(pair: str, *, rms_eps: float | None = 1e-6) -> str:
+    return f"decoder-{pair}" if rms_eps is not None else f"decoder-raw-{pair}"
 
 
 @dataclass(frozen=True)
@@ -124,26 +124,26 @@ def train(
     store: ArtifactStore,
     progress: ProgressFn | None = None,
 ) -> RunResult:
-    """Train the decoder of one lossy pair into run ``decoder-<pair>``."""
+    """Train the decoder of one lossy pair into run ``decoder[-raw]-<pair>``."""
     task = DecoderTask(model, config, geometry, bank)
     resolved = {"model": to_dict(model), "stage": to_dict(config), "pair": geometry.name}
-    return run(
-        task, run=run_name(geometry.name), config=resolved, run_config=config.run, store=store, progress=progress
-    )
+    name = run_name(geometry.name, rms_eps=model.decoder.rms_eps)
+    return run(task, run=name, config=resolved, run_config=config.run, store=store, progress=progress)
 
 
 def load_decoder(
     model: ModelConfig, geometry: PairGeometry, store: ArtifactStore, device: torch.device | str
 ) -> Decoder:
     """Best decoder of one pair, for stage 5."""
-    path = store.fetch(run_name(geometry.name), BEST)
+    name = run_name(geometry.name, rms_eps=model.decoder.rms_eps)
+    path = store.fetch(name, BEST)
     if path is None:
-        raise FileNotFoundError(f"no decoder best checkpoint for {geometry.name}; run stage 4 first")
+        raise FileNotFoundError(f"no decoder best checkpoint for {name}; run stage 4 first")
     payload = checkpoint.load(path)
     saved = payload["config"]["model"]["decoder"]
     expected = to_dict(model.decoder)
     if saved != expected:
-        raise ValueError(f"{run_name(geometry.name)} was trained with decoder config {saved}, not {expected}")
+        raise ValueError(f"{name} was trained with decoder config {saved}, not {expected}")
     decoder = Decoder(geometry, model.decoder)
     decoder.load_state_dict(payload["weights"]["decoder"])
     return decoder.to(device)

@@ -48,3 +48,32 @@ def test_decoder_stage_trains_resumes_and_exports(tmp_path):
     )
     with pytest.raises(ValueError, match="decoder config"):
         load_decoder(mismatched, geometry, store, "cpu")
+
+
+def test_decoder_stage_raw_run_name_and_roundtrip(tmp_path):
+    assert run_name("c128_k16") == "decoder-c128_k16"
+    assert run_name("c128_k16", rms_eps=None) == "decoder-raw-c128_k16"
+
+    raw_model = load_model(
+        {"decoder.hidden_dim": 16, "decoder.layer_count": 1, "decoder.head_count": 2, "decoder.rms_eps": None}
+    )
+    geometry = PairGeometry(raw_model.pair("c128_k16"), raw_model.value_count)
+    bank = EnergyBank(torch.randn(120, raw_model.value_count), "cpu")
+    store = ArtifactStore(tmp_path, None)
+    overrides = {
+        "batch_size": 8,
+        "warmup_steps": 1,
+        "compile": False,
+        "bf16": False,
+        "validation_batch_size": 4,
+        "validation_batch_count": 1,
+        "run.steps": 2,
+        "run.log_every": 1,
+        "run.validate_every": 2,
+        "run.checkpoint_every": 2,
+        "run.upload_every": 100,
+    }
+    assert train(raw_model, load(DecoderStageConfig, "decoder", overrides), geometry, bank, store).step == 2
+    assert (tmp_path / "runs" / "decoder-raw-c128_k16" / "best.pt").exists()
+    decoder = load_decoder(raw_model, geometry, store, "cpu")
+    assert decoder.rms_eps is None

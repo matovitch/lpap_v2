@@ -147,7 +147,7 @@ class AETask:
         for name in self.lossy:
             geometry = geometries[name]
             check_pair(store, surrogate_stage.run_name(name), geometry)
-            check_pair(store, decoder_stage.run_name(name), geometry)
+            check_pair(store, decoder_stage.run_name(name, rms_eps=model.decoder.rms_eps), geometry)
             self.surrogates[name] = surrogate_stage.load_surrogate(model, geometry, store, self.device)
             self.decoders[name] = decoder_stage.load_decoder(model, geometry, store, self.device)
         self.modules = nn.ModuleDict(

@@ -221,5 +221,7 @@ def test_registered_studies_load_cleanly():
 
     for arms in experiments.STUDIES.values():
         for arm in arms:
+            model = load_model(arm.model_overrides)
+            assert model.decoder.rms_eps is None or model.decoder.rms_eps > 0
             cfg = load(ae.AEStageConfig, "ae", arm.overrides)
             assert cfg.optimizer in ae.OPTIMIZERS
