@@ -58,7 +58,7 @@ S3_DECRMS = [
     _arm("s3-decrms", "sf-lr6x", 2988, stop_at=15000, lr=1.68e-4),
 ]
 
-# S4 (pre-registered): CE-only decoders + soft scatter (9617e85), 2×2 paired Decoder RMS on/off × seeds 2988/2987.
+# S4 (completed): CE-only decoders + soft scatter (9617e85), 2×2 paired Decoder RMS on/off × seeds 2988/2987.
 S4_SOFT_DECRMS = [
     _arm("s4-soft-decrms", "on", 2988, stop_at=10000, lr=1.68e-4),
     _arm("s4-soft-decrms", "off", 2988, stop_at=10000, lr=1.68e-4, model_overrides={"decoder.rms_eps": None}),
@@ -66,8 +66,16 @@ S4_SOFT_DECRMS = [
     _arm("s4-soft-decrms", "off", 2987, stop_at=10000, lr=1.68e-4, model_overrides={"decoder.rms_eps": None}),
 ]
 
+# S4b (pre-registered): 10k → 30k anytime resume of both seed-2987 S4 arms to test whether Decoder RMS
+# on vs off converge at longer horizon and benchmark soft-scatter + CE-only decoders at S2b's 30k rung.
+S4B_LONG_S2987 = [
+    _arm("s4-soft-decrms", "on", 2987, stop_at=30000, lr=1.68e-4),
+    _arm("s4-soft-decrms", "off", 2987, stop_at=30000, lr=1.68e-4, model_overrides={"decoder.rms_eps": None}),
+]
+
 STUDIES: dict[str, list[Arm]] = {
     "s2b-mixed": S2B_MIXED,
     "s3-decrms": S3_DECRMS,
     "s4-soft-decrms": S4_SOFT_DECRMS,
+    "s4b-long-s2987": S4B_LONG_S2987,
 }

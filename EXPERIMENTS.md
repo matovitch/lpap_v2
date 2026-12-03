@@ -696,6 +696,36 @@ single-seed ridge crossing?
 - **Open question:** mean `valB` across 2 seeds is close (`off` `6.44` vs `on` `6.50`), and neither configuration
   has plateaued at 10k.
 
+---
+
+## S4b: long-horizon convergence of Decoder RMS on vs off (`s4b-long-s2987`, pre-registered 2026-12-03)
+
+**Question:** On seed `2987` (where `off` led `on` by `−5.5%` on unseen `valB` at 10k: `6.13` vs `6.48`, with
+tighter footprints `21.4/10.5` vs `27.9/12.4` and better oracle L2 `4.11` vs `4.54`), do `RMS=on` and `RMS=off`
+**converge** over 10k → 30k, or do they stay separated in distinct local sub-regimes (or drift into scale/support
+instability)?
+
+**Arms (`s4b-long-s2987`, 2 × +20k = 40k new steps ≈ 3.7h in one fresh RTX PRO 6000 molab session):**
+- `s4-soft-decrms-on-s2987` (resumed 10k → 30k): `decoder.rms_eps = 1e-6`, SF AdamW `lr = 1.68e-4`, seed `2987`.
+- `s4-soft-decrms-off-s2987` (resumed 10k → 30k): `decoder.rms_eps = None`, SF AdamW `lr = 1.68e-4`, seed `2987`.
+- External 30k reference: `s2a-sf-lr6x-s2988` (hard scatter, no decoder RMS, `image_l2` in decoder weights):
+  `valA = 5.62e-3`, `valB = 5.26e-3` (256-img `valB`), `kept128 = 0.923`, `pwacc128 = 0.853`, `area/span med = 32.8 / 13.9`.
+
+**Predictions & decision rules (written before running):**
+- **H15a (convergence vs persistent separation):**
+  - If `|valB(on) − valB(off)|` shrinks below `~2%` by 30k with matching oracle L2 and footprints → the 10k gap
+    was transient early-trajectory speed (from `on`'s step 2.5k–3.5k footprint hump), and `RMS=on` / `RMS=off`
+    are asymptotically equivalent; prefer whichever is cleaner/more stable (likely `on` for scale invariance and
+    tighter seed variance, unless `off` remains better on `c512`/`ll` and `maxP`).
+  - If `off` keeps a `≥ 3%` `valB` lead (driven by lower `oracle` L2 and tighter footprints) through 30k without
+    scale/support drift → `RMS=off` genuinely gives a better long-horizon latent geometry; drop Decoder RMS norm.
+  - If `on` overtakes `off` by 30k (e.g., because `off`'s raw amplitude drifts or `on`'s lower `c128` decoder
+    penalty compounds) → lock `RMS=on` permanently.
+- **H15b (30k soft-scatter benchmark):** Both arms comfortably beat hard-scatter 30k `s2a-sf-lr6x-s2988`
+  (`valA < 5.2e-3`, strong gains especially on `c512` and `c256`).
+- **H15c (long-horizon health):** Both arms stay free of fixed-support collapse (`>80%` sites = 0, `dead = 0`,
+  `bEnt ≥ 0.95`), `energy_rms` stays bounded (`< 0.85`) even with `RMS=off`, and `signed_mass` stays calm.
+
 ## Planned (not pre-registered yet)
 
 - **S3: encoder steps × exploration.** A 2 × 2 design: encoder 4 / 8 steps (renderer 4) × no exploration / the
