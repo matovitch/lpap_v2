@@ -726,6 +726,88 @@ instability)?
 - **H15c (long-horizon health):** Both arms stay free of fixed-support collapse (`>80%` sites = 0, `dead = 0`,
   `bEnt ≥ 0.95`), `energy_rms` stays bounded (`< 0.85`) even with `RMS=off`, and `signed_mass` stays calm.
 
+### Results (2026-12-03, molab RTX PRO 6000, both arms resumed 10k → 30k, `bad_values = 0`)
+
+Both runs completed 30,000 steps cleanly with `0` NaN/Inf events and all-time best `valA` achieved at step 30,000
+(both curves still descending by `~0.11–0.12e-3` from 25k → 30k). Artifacts uploaded to `matovitch/lpap-v2-runs`.
+
+**Validation trajectories (`valA` from `log.sqlite`, L2 ×1e-3):**
+
+| Arm | 10k (`area/span`) | 15k (`area/span`) | 20k (`area/span`) | 25k (`area/span`) | 30k (`area/span`) | `c128 / c256 / c512 / ll` @30k | `kept128` | `pw128` | `ukl` | `bEnt128` | `s1_corr` | `e_std` |
+|---|---:|---:|---:|---:|---:|---|---:|---:|---:|---:|---:|---:|
+| `s2a-sf-lr6x-s2988` (ref, hard) | 6.94 (`41.4/20.1`) | 6.37 | 5.99 | 5.77 | 5.62 (`32.8/13.9` med) | — | 0.923 | 0.853 | — | — | — | — |
+| **`s4-soft-decrms-off-s2987`** | **5.99 (`22.8/12.2`)** | **5.51 (`20.5/11.3`)** | **5.25 (`20.6/11.6`)** | **5.09 (`20.9/12.1`)** | **4.98 (`20.5/11.6`)** | **11.89 / 6.06 / 1.78 / 0.21** | **0.915** | 0.833 | 0.453 | **0.981** | 0.335 | 0.521 |
+| `s4-soft-decrms-on-s2987` | 6.33 (`31.8/14.6`) | 5.88 (`29.2/14.6`) | 5.60 (`27.9/14.1`) | 5.44 (`27.1/13.3`) | 5.32 (`27.6/14.3`) | 12.28 / 6.60 / 2.09 / 0.32 | 0.913 | **0.835** | **0.392** | 0.979 | 0.317 | 0.565 |
+
+The `valA` gap `on − off` stayed completely locked across the entire 20k-step continuation:
+`+0.35` (10k) → `+0.37` (15k) → `+0.35` (20k) → `+0.35` (25k) → `+0.34` (30k).
+
+**Independent fp32 forensic audit on `best.pt` (step 30,000; 2,048 unseen `valB` images, 32-image footprints):**
+
+| Arm | `valA` / `valB` soft | `valB` hard | `valB` oracle | `dec_pen` (soft−orac) | `c128 / c256 / c512 / ll` (`valB` soft) | `pwacc` (`128/256/512`) | `maxP` (`>50` / `dead`) | `e_rms` | 32-img `area` mean/med (p90) | 32-img `span` mean/med | `dW` enc / ren |
+|---|---:|---:|---:|---:|---|---|---|---:|---:|---:|---|
+| **`off-s2987`** | **4.984 / 5.121** | **5.773** | **3.778** | +1.343 (`+2.78/+1.79/+0.80`) | **12.30 / 6.18 / 1.79 / 0.21** | 0.828 / 0.920 / **0.966** | 0.750 (5 / 0) | **0.525** | **21.6 / 16.6 (40.1)** | **11.3 / 9.3** | 19.9% / 33.0% |
+| `on-s2987` | 5.322 / 5.387 | 5.976 | 4.095 | **+1.293 (`+2.52/+1.80/+0.86`)** | 12.45 / 6.67 / 2.11 / 0.32 | **0.838** / **0.922** / 0.964 | **0.725 (4 / 0)** | 0.572 | 27.0 / 23.0 (44.8) | 12.7 / 11.4 | 20.1% / 34.0% |
+
+**Verdict & takeaways:**
+- **H15a — Persistent separation, `RMS=off` wins decisively (drop Decoder RMS norm):**
+  - The 10k gap did **not** close over 20k additional steps. At 30k, `off-s2987` holds a **−4.9%** `valB` lead
+    (`5.121` vs `5.387`, well above the pre-registered `≥ 3%` decision threshold), winning on every single rate
+    including lossless (`0.21` vs `0.32`, −34%), `c512` (`1.79` vs `2.11`, −15%), `c256` (`6.18` vs `6.67`,
+    −7.3%), and `c128` (`12.30` vs `12.45`, −1.2%).
+  - The entire advantage comes from superior latent geometry: **`oracle` L2 is −7.7% lower** (`3.778` vs
+    `4.095`: `9.52/4.39/0.98/0.21` vs `9.93/4.87/1.25/0.32`) with persistently tighter footprints (`area 21.6`
+    med `16.6` vs `27.0` med `23.0`; `span 11.3` vs `12.7`). `on-s2987` keeps only a small `c128` decoder-penalty
+    edge (`+2.52` vs `+2.78`), which shrinks at `c256` (`+1.80` vs `+1.79`) and reverses at `c512` (`+0.86` vs
+    `+0.80`).
+  - Per the pre-registered decision rule, **drop Decoder RMS norm (`decoder.rms_eps = None`)** going forward.
+- **H15b — 30k soft-scatter benchmark confirmed (with a nuance on `on`):**
+  - `off-s2987` sets a new best across the project at **`valA = 4.984e-3`** (**−11.3%** vs hard-scatter 30k
+    `s2a-sf-lr6x-s2988`'s `5.62e-3`, and `valB = 5.121e-3` on 2,048 unseen images). `on-s2987` also beats
+    hard-scatter (`5.322` vs `5.62`, −5.3%) though slightly above the optimistic `< 5.2e-3` bar.
+  - Soft scatter still beats hard argmax scatter on the exact same 30k weights by `−0.652e-3` (`off`) and
+    `−0.588e-3` (`on`). Visual inspection of both 30k galleries confirms crisp, speckle-free reconstructions at
+    every rate (`c512` virtually indistinguishable from ground truth).
+- **H15c — Long-horizon health passed (minor unpenalized sign-skew caveat):**
+  - Zero fixed-support collapse: `dead = 0`, `>80%` sites = `0`, `maxP = 0.750 / 0.725`, `bEnt128 = 0.981 / 0.979`.
+  - `energy_rms` remained completely bounded (`0.525` on `off`, actually *lower* than `on`'s `0.572`), refuting
+    the fear that removing Decoder RMS norm causes amplitude drift.
+  - Minor caveat: because `signed_mass` is logged with zero weight (`signed_mass_weight = 0.0`), unpenalized
+    sign balance drifted modestly negative by 30k (`off`: `pos/neg = 0.081 / 0.156`, `signed_mass = 0.593`; `on`:
+    `0.107 / 0.153`, `signed_mass = 0.218`) with no visible reconstruction or stability harm.
+
+---
+
+## S4c: asymptotic 100k push of `RMS=off` (`s4c-off-65k` → `s4c-off-100k`, pre-registered 2026-12-03)
+
+**Question:** How far does our winning configuration (`s4-soft-decrms-off-s2987`, CE-only decoders + soft scatter +
+`decoder.rms_eps = None`, SF AdamW `lr = 1.68e-4`, `valA = 4.984e-3`, `valB = 5.121e-3` at 30k) keep improving
+over **30k → 100k**? Specifically: where does the `oracle` L2 vs `dec_pen` decomposition bottom out, does the
+compact local footprint (`area ~21`) hold, and do `maxP`, `energy_rms`, and unpenalized `signed_mass` stay
+healthy over a 3.3× longer horizon?
+
+**Execution plan (2 separate RTX PRO 6000 molab sessions, ≤3.5h each, break + 65k audit in between):**
+- **Rung 1 (`s4c-off-65k`):** resume `s4-soft-decrms-off-s2987` from 30k → 65k (+35k steps, ~3.25h,
+  `budget_minutes = 300`, `upload_every = 2500`). Intermediate audit at 65k before launching Rung 2.
+- **Rung 2 (`s4c-off-100k`):** resume `s4-soft-decrms-off-s2987` from 65k → 100k (+35k steps, ~3.25h,
+  `budget_minutes = 300`, `upload_every = 2500`).
+
+**Predictions & stop/health guardrails (written before running):**
+- **H16a (continued asymptotic gain):** `valA` breaks `< 4.65e-3` by 65k and `< 4.45e-3` by 100k (with `valB`
+  tracking within `~0.15e-3`, and `c128` breaking `< 11.0e-3` on `valA`), with both `oracle` L2 and `dec_pen`
+  continuing to fall.
+- **H16b (bottleneck diagnosis at 100k):** By 100k we can directly read off whether the remaining error is
+  primarily **representation-limited** (`oracle` L2 dominates, e.g. `> 75%` of total soft L2) or
+  **decoder-limited** (`dec_pen` stays `> 1.0e-3`), guiding whether the next architectural lever is encoder/flow
+  capacity vs decoder/LPAP geometry.
+- **H16c (long-horizon health & stop guardrail at 65k):**
+  - Healthy continuation requires: `bad_values = 0`, `dead = 0`, `bEnt128 ≥ 0.95`, `energy_rms < 0.85`,
+    and `valB` still improving past 50k.
+  - Watch closely at 65k: (1) `c128` top-site concentration (`maxP` was `0.750` with 5 sites `>50%` at 30k —
+    flag if `>80%` sites grow past `>20` or `bEnt128 < 0.95`), and (2) unpenalized `signed_mass` (`0.593` at 30k,
+    `pos/neg = 0.081/0.156` — check whether it saturates or drifts toward one-sided collapse, which would argue
+    for restoring a small `signed_mass_weight`).
+
 ## Planned (not pre-registered yet)
 
 - **S3: encoder steps × exploration.** A 2 × 2 design: encoder 4 / 8 steps (renderer 4) × no exploration / the
