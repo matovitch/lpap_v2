@@ -13,7 +13,7 @@ import torch
 
 from lpap.data import EnergyBank
 from lpap.geometry import PairGeometry
-from lpap.losses import accuracies, surrogate_ce
+from lpap.losses import accuracies, power_tag, surrogate_ce
 from lpap.lpap import exact_code
 from lpap.runtime import checkpoint
 from lpap.runtime.config import ModelConfig, to_dict
@@ -23,8 +23,10 @@ from lpap.stages.flow import learning_rate
 from lpap.surrogate import Surrogate
 
 
-def run_name(pair: str) -> str:
-    return f"surrogate-{pair}"
+def run_name(pair: str, *, ce_weight_power: float = 1.0) -> str:
+    if ce_weight_power == 1.0:
+        return f"surrogate-{pair}"
+    return f"surrogate-ce{power_tag(ce_weight_power)}-{pair}"
 
 
 @dataclass(frozen=True)
@@ -35,6 +37,7 @@ class SurrogateStageConfig:
     warmup_steps: int
     min_lr_ratio: float
     max_grad_norm: float
+    ce_weight_power: float
     compile: bool
     bf16: bool
     validation_batch_size: int
@@ -70,7 +73,7 @@ class SurrogateTask:
         tokens = self.geometry.fold(energy)
         with torch.autocast(self.device.type, dtype=torch.bfloat16, enabled=self.config.bf16):
             logits = self.train_surrogate(tokens)
-        loss = surrogate_ce(logits, code)
+        loss = surrogate_ce(logits, code, power=self.config.ce_weight_power)
         self.optimizer.zero_grad(set_to_none=True)
         loss.backward()
         grad_norm = torch.nn.utils.clip_grad_norm_(self.surrogate.parameters(), self.config.max_grad_norm)
@@ -94,7 +97,11 @@ class SurrogateTask:
             code = exact_code(energy, self.geometry)
             logits = self.surrogate(self.geometry.fold(energy))
             accuracy, weighted = accuracies(logits, code.local_classes, code.amplitudes.abs())
-            metrics = {"surrogate_ce": surrogate_ce(logits, code), "accuracy": accuracy, "weighted_accuracy": weighted}
+            metrics = {
+                "surrogate_ce": surrogate_ce(logits, code, power=self.config.ce_weight_power),
+                "accuracy": accuracy,
+                "weighted_accuracy": weighted,
+            }
             for name, value in metrics.items():
                 totals[name] = totals.get(name, 0.0) + float(value) / len(self.validation_energies)
         return totals
@@ -125,21 +132,30 @@ def train(
     store: ArtifactStore,
     progress: ProgressFn | None = None,
 ) -> RunResult:
-    """Train the surrogate of one lossy pair into run ``surrogate-<pair>``."""
+    """Train the surrogate of one lossy pair into run ``surrogate[-ce<p>]-<pair>``."""
     task = SurrogateTask(model, config, geometry, bank)
     resolved = {"model": to_dict(model), "stage": to_dict(config), "pair": geometry.name}
-    return run(
-        task, run=run_name(geometry.name), config=resolved, run_config=config.run, store=store, progress=progress
-    )
+    name = run_name(geometry.name, ce_weight_power=config.ce_weight_power)
+    return run(task, run=name, config=resolved, run_config=config.run, store=store, progress=progress)
 
 
 def load_surrogate(
-    model: ModelConfig, geometry: PairGeometry, store: ArtifactStore, device: torch.device | str
+    model: ModelConfig,
+    geometry: PairGeometry,
+    store: ArtifactStore,
+    device: torch.device | str,
+    *,
+    ce_weight_power: float = 1.0,
 ) -> Surrogate:
     """Best surrogate of one pair, for stage 5."""
-    path = store.fetch(run_name(geometry.name), BEST)
+    name = run_name(geometry.name, ce_weight_power=ce_weight_power)
+    path = store.fetch(name, BEST)
     if path is None:
-        raise FileNotFoundError(f"no surrogate best checkpoint for {geometry.name}; run stage 3 first")
+        raise FileNotFoundError(f"no surrogate best checkpoint for {name}; run stage 3 first")
+    payload = checkpoint.load(path)
+    saved_power = payload["config"]["stage"].get("ce_weight_power", 1.0)
+    if saved_power != ce_weight_power:
+        raise ValueError(f"{name} was trained with ce_weight_power={saved_power}, not {ce_weight_power}")
     surrogate = Surrogate(geometry, model.surrogate)
-    surrogate.load_state_dict(checkpoint.load(path)["weights"]["surrogate"])
+    surrogate.load_state_dict(payload["weights"]["surrogate"])
     return surrogate.to(device)

@@ -25,6 +25,7 @@ hidden_dim = 256
 layer_count = 8
 head_count = 8
 rms_eps = 1e-6
+position = true
 
 [[pairs]]
 name = "c128_k16"

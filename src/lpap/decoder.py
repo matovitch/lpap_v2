@@ -18,6 +18,7 @@ class DecoderConfig:
     layer_count: int
     head_count: int
     rms_eps: float | None
+    position: bool = True
 
 
 class Decoder(nn.Module):
@@ -36,7 +37,7 @@ class Decoder(nn.Module):
         self.amplitude = nn.Linear(1, hidden)
         self.source_lane = nn.Embedding(geometry.bucket_count, hidden)
         self.dib = nn.Linear(geometry.k_max, hidden, bias=False)
-        self.position = nn.Parameter(torch.randn(geometry.bucket_count, hidden) * 0.02)
+        self.position = nn.Parameter(torch.randn(geometry.bucket_count, hidden) * 0.02) if config.position else None
         self.blocks = nn.ModuleList(TransformerBlock(hidden, config.head_count) for _ in range(config.layer_count))
         self.output_norm = nn.LayerNorm(hidden)
         self.output = nn.Linear(hidden, geometry.probe_count)
@@ -55,8 +56,9 @@ class Decoder(nn.Module):
             self.amplitude(amplitudes.unsqueeze(-1))
             + torch.einsum("bck,ckh->bch", dib_weights.to(lanes.dtype), lanes)
             + self.dib(dib_weights.to(self.dib.weight.dtype))
-            + self.position
         )
+        if self.position is not None:
+            hidden = hidden + self.position
         for block in self.blocks:
             hidden = block(hidden)
         return self.output(self.output_norm(hidden))

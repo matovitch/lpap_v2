@@ -808,6 +808,85 @@ healthy over a 3.3× longer horizon?
     `pos/neg = 0.081/0.156` — check whether it saturates or drifts toward one-sided collapse, which would argue
     for restoring a small `signed_mass_weight`).
 
+### Rung 1 Results (2026-12-03, molab RTX PRO 6000, `s4c-off-65k` resumed 30k → 65k, `bad_values = 0`)
+
+Completed 65,000 steps cleanly with `0` NaN/Inf events, all-time best `valA` at step 65,000, uploaded to
+`matovitch/lpap-v2-runs/s4-soft-decrms-off-s2987`. Rung 2 (`s4c-off-100k`) paused for now to run S5 ablations.
+
+**Validation trajectory (`valA` from `log.sqlite`, L2 ×1e-3):**
+
+| Step | `valA` (`c128 / c256 / c512 / ll`) | `area / span` | `kept128` | `pw128` | `ukl` | `bEnt128` | `s1_corr` | `e_std` | `pos / neg` (`sm`) | `sce / pce` |
+|---:|---|---:|---:|---:|---:|---:|---:|---:|---|---|
+| 10,000 | 5.985 (`13.78 / 7.42 / 2.35 / 0.40`) | 22.8 / 12.2 | 0.871 | 0.737 | 0.350 | 0.983 | 0.401 | 0.451 | 0.111 / 0.117 (0.007) | 0.085 / 0.367 |
+| 30,000 | 4.984 (`11.89 / 6.06 / 1.78 / 0.21`) | 20.5 / 11.6 | 0.915 | 0.833 | 0.453 | 0.981 | 0.335 | 0.521 | 0.081 / 0.156 (0.593) | 0.050 / 0.231 |
+| 40,000 | 4.773 (`11.40 / 5.80 / 1.69 / 0.20`) | 21.1 / 11.8 | 0.925 | 0.854 | 0.483 | 0.981 | 0.317 | 0.538 | 0.083 / 0.154 (0.547) | 0.043 / 0.201 |
+| 50,000 | 4.608 (`11.03 / 5.58 / 1.65 / 0.18`) | 21.2 / 12.0 | 0.930 | 0.872 | 0.465 | 0.982 | 0.310 | 0.542 | 0.086 / 0.148 (0.409) | 0.038 / 0.181 |
+| 60,000 | 4.513 (`10.85 / 5.44 / 1.59 / 0.17`) | 22.7 / 13.9 | 0.936 | 0.882 | 0.471 | 0.982 | 0.303 | 0.548 | 0.085 / 0.147 (0.407) | 0.035 / 0.166 |
+| **65,000** | **4.489 (`10.80 / 5.42 / 1.56 / 0.17`)** | **22.7 / 13.5** | **0.938** | **0.884** | **0.467** | **0.982** | **0.301** | **0.556** | **0.081 / 0.152 (0.537)** | **0.032 / 0.161** |
+
+**Independent fp32 forensic audit on `best.pt` (step 65,000; 2,048 unseen `valB` images, 32-image footprints):**
+- `valB soft = 4.582e-3` (`11.06 / 5.53 / 1.57 / 0.17`, **−10.5%** from 30k's `5.121`), `hard = 5.029` (`soft − hard = −0.446`).
+- `valB oracle = 3.594e-3` (`9.03 / 4.24 / 0.93 / 0.17`, **`oracle / soft = 78.4%`**), `dec_pen = +0.988` (`+2.02 / +1.30 / +0.64`).
+  Of the `−0.539e-3` `valB` drop from 30k → 65k, **66% (`−0.355`) came from `dec_pen` shrinking** (`pwacc`: `0.828/0.920/0.966 → 0.879/0.943/0.975`) and **34% (`−0.184`) came from `oracle` L2** (`kept`: `0.937 / 0.982 / 0.997`).
+- Support & stability: `maxP = 0.740` (down from `0.750`), `>80% = 0`, `>50% = 5`, `dead = 0`, `bEnt128 = 0.9907`,
+  `energy_rms = 0.560` (`pos/neg = 0.084 / 0.152`), 32-img `area mean/med (p90) = 23.0 / 17.6 (42.1)`,
+  `span mean/med (p90) = 12.7 / 10.2 (21.1)`.
+- Weight norms vs Stage 1: `dW_enc = 27.2%` (`‖W‖/‖W₀‖ = 0.992`), `dW_ren = 46.1%` (`‖W‖/‖W₀‖ = 1.062`) — zero weight-norm collapse.
+- ScheduleFree+ §9 curve fit (`f(t) = a/sqrt(t + b) + c` on `valA` 5k..65k, RMSE `0.024e-3`): `a = 235.4, b = -662, c = 3.566`,
+  projecting `~4.31e-3` at 100k (5k..30k fit predicted `4.560` at 65k; actual `4.489` outperformed by `−0.071e-3`).
+- **Intermediate verdict (65k):** H16a crushed (`4.489` vs `< 4.65` bar, nearly hitting the 100k target `< 4.45`),
+  H16b shows the model entering the representation-limited regime (`78.4%` oracle share, `dec_pen < 1.0e-3`), and
+  H16c passed all guardrails with zero collapse or sign-skew runaway.
+
+---
+
+## S5: Simplify optimizer & decoder + squared-magnitude CE (`s5-simplify-ce2`, pre-registered 2026-12-03)
+
+**Question:** Can we simplify the Stage-5 recipe and better align the CE objectives with $L_2$ reconstruction?
+Specifically, testing three independent one-factor-at-a-time changes on seed `2987` (with `decoder.rms_eps = None`)
+against our already-completed baseline `s4-soft-decrms-off-s2987` (`schedulefree 1.68e-4`, `decoder.position = True`,
+`ce_weight_power = 1.0`; `valA = 5.985` @10k, **`5.51` @15k**, `area/span = 20.5/11.3` @15k, `kept128 = 0.871` @10k):
+
+1. **Classic `AdamW` with constant LR (`min_lr_ratio = 1.0`, `lr = 1.68e-4`, `warmup = 500`):** Removes Schedule-Free's
+   dual iterate/averaging machinery while staying strictly anytime (no budget-dependent cosine decay). In S2b (hard
+   scatter, cosine), `AdamW 6×` matched SF at 15k with much flatter support (`maxP = 0.38` vs `0.72`, `ukl = 0.24`),
+   though its train iterate was noisier than SF's averaged weights.
+2. **Remove `Decoder.position` (`decoder.position = False`):** In `Decoder`, bucket position `b = (source_lane + dib) mod C`
+   is already determined by `(source_lane, dib)`, and relative bucket offsets are already encoded by circular RoPE in
+   every `TransformerBlock`. Removing the redundant `[C, H]` parameter cuts `C·H` parameters per pair. Requires matched
+   Stage-4 `decoder-raw-nopos-*` teachers trained on the Stage-2 energy bank (Stage 1/2/3 are unchanged since `Surrogate`
+   already has no learned `position` embedding).
+3. **Squared-magnitude CE weights (`ce_weight_power = 2.0`, $a^2$ instead of $|a|$ in `surrogate_ce` & `probe_ce`):**
+   Reconstruction error from a mispredicted probe scales with $a_b^2$, matching `image_l2` and `kept_share`. Requires
+   matched Stage-3 `surrogate-ce2-*` and Stage-4 `decoder-raw-ce2-*` teachers on the Stage-2 bank for end-to-end
+   consistency.
+
+**Pre-training on Stage-2 energy bank (~10 min total on RTX PRO 6000, in the same fresh molab session):**
+- `decoder-raw-nopos-{c128_k16,c256_k24,c512_k32}` (`rms_eps = None, position = False, ce_weight_power = 1.0`).
+- `surrogate-ce2-{c128_k16,c256_k24,c512_k32}` (`ce_weight_power = 2.0`).
+- `decoder-raw-ce2-{c128_k16,c256_k24,c512_k32}` (`rms_eps = None, position = True, ce_weight_power = 2.0`).
+
+**Stage-5 arms (`s5-simplify-ce2`, 3 × 15k = 45k steps ≈ 4.2h on RTX PRO 6000):**
+- Control (already run): `s4-soft-decrms-off-s2987` (`schedulefree`, `position = True`, `ce_weight_power = 1.0`, `valA = 5.51` @15k).
+- `s5-adamw-const-s2987`: `optimizer = "adamw"`, `lr = 1.68e-4`, `warmup = 500`, `min_lr_ratio = 1.0` (constant LR).
+- `s5-nopos-s2987`: `schedulefree 1.68e-4`, `decoder.position = False` (matched `decoder-raw-nopos-*` teachers).
+- `s5-cesq-s2987`: `schedulefree 1.68e-4`, `ce_weight_power = 2.0` (matched `surrogate-ce2-*` & `decoder-raw-ce2-*` teachers).
+
+**Predictions & decision rules (written before running):**
+- **H17a (constant-LR AdamW vs Schedule-Free):** Without iterate averaging or cosine decay, constant-LR `AdamW 1.68e-4`
+  will show noisier validation curves and higher late-step `valA`/`valB` than SF (`+2%` to `+8%` behind `5.51`),
+  *unless* soft-scatter + CE-only decoders stabilize raw AdamW enough to match SF (`≤ 5.55` @15k with flatter `maxP`
+  and calm `signed_mass`). **Decision:** adopt constant-LR AdamW only if it matches or beats SF (`valB ≤ control + 1%`)
+  without footprint blow-up or late-step oscillation; otherwise keep Schedule-Free (or test SF `r = 1.0`).
+- **H17b (`decoder.position = False`):** Stage-4 `decoder-raw-nopos-*` matches `decoder-raw-*` within `~0.5%` `w_acc`,
+  and Stage-5 `s5-nopos-s2987` matches or beats `5.51` @15k on `valA`/`valB` with equal or lower `dec_pen`.
+  **Decision:** drop `Decoder.position` permanently if `valB ≤ control + 1%` with equal/better `dec_pen` and stability.
+- **H17c ($a^2$ CE weighting):** Weighting `surrogate_ce` and `probe_ce` by $a^2$ focuses capacity on high-energy
+  buckets, reducing `dec_pen` and `valB` soft L2 (especially at `c128`/`c256`), even if unweighted `probe_accuracy`
+  ticks down slightly on small-amplitude buckets. Note: compare `image_l2`, `dec_pen`, and `|a|`-weighted `pwacc`
+  (not raw `probe_ce` magnitude, which changes scale under $a^2$ vs $|a|$). **Decision:** adopt `ce_weight_power = 2.0`
+  if it improves `valB` soft L2 (especially `dec_pen`) without hurting `kept_share` or support entropy (`bEnt128 ≥ 0.95`).
+
 ## Planned (not pre-registered yet)
 
 - **S3: encoder steps × exploration.** A 2 × 2 design: encoder 4 / 8 steps (renderer 4) × no exploration / the

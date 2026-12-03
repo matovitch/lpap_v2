@@ -77,7 +77,7 @@ def session(os):
         "pairs": list(geometries),
     }
     environment
-    return device, geometries, load, model_config, root, storage, store, torch
+    return device, geometries, load, load_model, model_config, root, storage, store, torch
 
 
 @app.cell
@@ -275,45 +275,51 @@ def surrogate_config(geometries, load, mo, to_dict):
     from lpap.stages import surrogate as surrogate_stage
 
     surrogate_pairs = [_name for _name, _geometry in geometries.items() if not _geometry.is_lossless]
-    surrogate_overrides = {}
-    surrogate_cfg = load(surrogate_stage.SurrogateStageConfig, "surrogate", surrogate_overrides)
+    surrogate_ce_power = mo.ui.dropdown(
+        options={"|a| (1.0)": 1.0, "a² (2.0)": 2.0}, value="|a| (1.0)", label="CE weight"
+    )
+    surrogate_cfg = load(surrogate_stage.SurrogateStageConfig, "surrogate", {})
     surrogate_button = mo.ui.run_button(label="Train surrogates")
     mo.vstack(
         [
             mo.md(f"""
     ## 3. Surrogates
 
-    One run `surrogate-<pair>` per lossy pair ({", ".join(surrogate_pairs)}): bank rows,
-    exact LPAP local classes as targets, `|a*|`-weighted CE. Best checkpoint =
+    One run `surrogate[-ce<p>]-<pair>` per lossy pair ({", ".join(surrogate_pairs)}): bank rows,
+    exact LPAP local classes as targets, `|a*|^p`-weighted CE. Best checkpoint =
     lowest validation `surrogate_ce`.
     """),
             mo.tree(to_dict(surrogate_cfg)),
+            surrogate_ce_power,
             surrogate_button,
         ]
     )
-    return surrogate_button, surrogate_cfg, surrogate_pairs, surrogate_stage
+    return surrogate_button, surrogate_ce_power, surrogate_cfg, surrogate_pairs, surrogate_stage
 
 
 @app.cell
 def surrogate_train(
     energy_bank,
     geometries,
+    load,
     mo,
     model_config,
     progress_view,
     store,
     surrogate_button,
-    surrogate_cfg,
+    surrogate_ce_power,
     surrogate_pairs,
     surrogate_stage,
 ):
     mo.stop(not surrogate_button.value, mo.md("_Press **Train surrogates**. Interrupt the kernel to save and stop._"))
+    _cfg = load(surrogate_stage.SurrogateStageConfig, "surrogate", {"ce_weight_power": surrogate_ce_power.value})
     surrogate_results = {}
     for _pair in surrogate_pairs:
+        _label = surrogate_stage.run_name(_pair, ce_weight_power=_cfg.ce_weight_power)
         _result = surrogate_stage.train(
-            model_config, surrogate_cfg, geometries[_pair], energy_bank, store, progress_view(f"surrogate {_pair}")
+            model_config, _cfg, geometries[_pair], energy_bank, store, progress_view(_label)
         )
-        surrogate_results[_pair] = _result.last_validation
+        surrogate_results[_label] = _result.last_validation
         if _result.reason == "interrupt":
             break
     surrogate_results
@@ -331,15 +337,17 @@ def decoder_config(geometries, load, mo, to_dict):
         "c512_k32": {"batch_size": 256, "learning_rate": 1.4e-3, "run.steps": 3750},
     }
     decoder_cfg = load(decoder_stage.DecoderStageConfig, "decoder", {})
-    decoder_rms_norm = mo.ui.checkbox(value=True, label="Decoder RMS norm (uncheck to train decoder-raw-*)")
+    decoder_rms_norm = mo.ui.checkbox(value=False, label="Decoder RMS norm (unchecked = decoder-raw-*)")
+    decoder_position = mo.ui.checkbox(value=True, label="Decoder position embedding (unchecked = *-nopos-*)")
+    decoder_ce_power = mo.ui.dropdown(options={"|a| (1.0)": 1.0, "a² (2.0)": 2.0}, value="|a| (1.0)", label="CE weight")
     decoder_button = mo.ui.run_button(label="Train decoders")
     mo.vstack(
         [
             mo.md(f"""
     ## 4. Decoders
 
-    One run `decoder[-raw]-<pair>` per lossy pair ({", ".join(decoder_pairs)}). Exact LPAP
-    codes provide inputs and probe targets; `|a*|`-weighted probe CE trains only
+    One run `decoder[-raw][-nopos][-ce<p>]-<pair>` per lossy pair ({", ".join(decoder_pairs)}). Exact LPAP
+    codes provide inputs and probe targets; `|a*|^p`-weighted probe CE trains only
     the decoder. Per-pair batch/LR/step settings match v3's ~960k-sample budget.
     """),
             mo.tree(to_dict(decoder_cfg)),
@@ -351,18 +359,30 @@ def decoder_config(geometries, load, mo, to_dict):
                 )
             ),
             decoder_rms_norm,
+            decoder_position,
+            decoder_ce_power,
             decoder_button,
         ]
     )
-    return decoder_button, decoder_cfg, decoder_pair_settings, decoder_pairs, decoder_rms_norm, decoder_stage
+    return (
+        decoder_button,
+        decoder_ce_power,
+        decoder_cfg,
+        decoder_pair_settings,
+        decoder_pairs,
+        decoder_position,
+        decoder_rms_norm,
+        decoder_stage,
+    )
 
 
 @app.cell
 def decoder_train(
     decoder_button,
-    decoder_cfg,
+    decoder_ce_power,
     decoder_pair_settings,
     decoder_pairs,
+    decoder_position,
     decoder_rms_norm,
     decoder_stage,
     energy_bank,
@@ -370,20 +390,31 @@ def decoder_train(
     load,
     load_model,
     mo,
-    model_config,
     progress_view,
     store,
 ):
     mo.stop(not decoder_button.value, mo.md("_Press **Train decoders**. Interrupt the kernel to save and stop._"))
-    _model = model_config if decoder_rms_norm.value else load_model({"decoder.rms_eps": None})
+    _model_overrides = {"decoder.position": decoder_position.value}
+    if not decoder_rms_norm.value:
+        _model_overrides["decoder.rms_eps"] = None
+    _model = load_model(_model_overrides)
     decoder_results = {}
     for _pair in decoder_pairs:
         _config = load(
             decoder_stage.DecoderStageConfig,
             "decoder",
-            {**decoder_pair_settings[_pair], "seed": 456 + decoder_pairs.index(_pair)},
+            {
+                **decoder_pair_settings[_pair],
+                "ce_weight_power": decoder_ce_power.value,
+                "seed": 456 + decoder_pairs.index(_pair),
+            },
         )
-        _label = decoder_stage.run_name(_pair, rms_eps=_model.decoder.rms_eps)
+        _label = decoder_stage.run_name(
+            _pair,
+            rms_eps=_model.decoder.rms_eps,
+            position=_model.decoder.position,
+            ce_weight_power=_config.ce_weight_power,
+        )
         _result = decoder_stage.train(_model, _config, geometries[_pair], energy_bank, store, progress_view(_label))
         decoder_results[_label] = _result.last_validation
         if _result.reason == "interrupt":
@@ -428,7 +459,7 @@ def ae_train(ae_button, ae_cfg, ae_stage, geometries, image_set, mo, model_confi
 def study_config(mo):
     from lpap import experiments
 
-    study_name = "s4c-off-65k"
+    study_name = "s5-simplify-ce2"
     study_arms = experiments.STUDIES[study_name]
     study_button = mo.ui.run_button(label=f"Run study {study_name}")
     mo.vstack(

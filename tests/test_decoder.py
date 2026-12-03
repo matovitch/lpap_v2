@@ -46,6 +46,16 @@ def test_dib_weights_select_the_source_lane_embedding():
     assert weights.grad is not None and bool((weights.grad != 0).all())
 
 
+def test_position_false_removes_position_parameter():
+    torch.manual_seed(0)
+    geometry = PairGeometry(PairSpec("t", 16, 4, 1), 64)
+    nopos = Decoder(geometry, DecoderConfig(hidden_dim=16, layer_count=2, head_count=2, rms_eps=None, position=False))
+    assert nopos.position is None
+    assert "position" not in nopos.state_dict()
+    weights = torch.nn.functional.one_hot(torch.randint(0, 4, (2, 16)), 4).float()
+    assert nopos(torch.randn(2, 16), weights).shape == (2, 16, 4)
+
+
 def test_lossless_pair_has_no_decoder():
     with pytest.raises(ValueError):
         Decoder(PairGeometry(PairSpec("lossless", 64, 1), 64), CONFIG)

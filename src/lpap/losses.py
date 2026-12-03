@@ -32,12 +32,26 @@ def accuracies(logits: torch.Tensor, labels: torch.Tensor, weights: torch.Tensor
     return hit.mean(), (weights * hit).sum() / weights.sum().clamp_min(WEIGHT_EPS)
 
 
-def surrogate_ce(logits: torch.Tensor, code: ExactCode) -> torch.Tensor:
-    return weighted_ce(logits, code.local_classes, code.amplitudes.abs())
+def power_tag(power: float) -> str:
+    """Compact filename tag for a CE weight exponent (e.g. ``2.0`` → ``"2"``, ``1.5`` → ``"1p5"``)."""
+    return str(int(power)) if float(power).is_integer() else f"{power:g}".replace(".", "p")
 
 
-def probe_ce(probe_logits: torch.Tensor, code: ExactCode) -> torch.Tensor:
-    return weighted_ce(probe_logits, code.probes, code.amplitudes.abs())
+def amplitude_weights(code: ExactCode, power: float = 1.0) -> torch.Tensor:
+    """Per-bucket CE weights ``|a|^power`` (1 = ``|a|``, 2 = ``a²``)."""
+    if power == 1.0:
+        return code.amplitudes.abs()
+    if power == 2.0:
+        return code.amplitudes.square()
+    return code.amplitudes.abs().pow(power)
+
+
+def surrogate_ce(logits: torch.Tensor, code: ExactCode, *, power: float = 1.0) -> torch.Tensor:
+    return weighted_ce(logits, code.local_classes, amplitude_weights(code, power))
+
+
+def probe_ce(probe_logits: torch.Tensor, code: ExactCode, *, power: float = 1.0) -> torch.Tensor:
+    return weighted_ce(probe_logits, code.probes, amplitude_weights(code, power))
 
 
 def image_l2(reconstruction: torch.Tensor, image: torch.Tensor) -> torch.Tensor:

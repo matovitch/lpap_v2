@@ -97,6 +97,44 @@ S4C_OFF_100K = [
     ),
 ]
 
+# S5 (pre-registered): three one-factor-at-a-time ablations at 15k against s4-soft-decrms-off-s2987
+# (schedulefree 1.68e-4, decoder.rms_eps=None, decoder.position=True, ce_weight_power=1.0; valA 5.51 @15k):
+#   1) classic AdamW with constant LR after 500-step warmup (min_lr_ratio=1.0)
+#   2) removing learned decoder.position (with matched Stage-4 decoder-raw-nopos-* teachers)
+#   3) magnitude-squared (a^2) CE weighting (with matched Stage-3 surrogate-ce2-* and Stage-4 decoder-raw-ce2-* teachers)
+S5_SIMPLIFY_CE2 = [
+    _arm(
+        "s5",
+        "adamw-const",
+        2987,
+        stop_at=15000,
+        optimizer="adamw",
+        lr=1.68e-4,
+        model_overrides={"decoder.rms_eps": None},
+        min_lr_ratio=1.0,
+        **{"run.budget_minutes": 300},
+    ),
+    _arm(
+        "s5",
+        "nopos",
+        2987,
+        stop_at=15000,
+        lr=1.68e-4,
+        model_overrides={"decoder.rms_eps": None, "decoder.position": False},
+        **{"run.budget_minutes": 300},
+    ),
+    _arm(
+        "s5",
+        "cesq",
+        2987,
+        stop_at=15000,
+        lr=1.68e-4,
+        model_overrides={"decoder.rms_eps": None},
+        ce_weight_power=2.0,
+        **{"run.budget_minutes": 300},
+    ),
+]
+
 STUDIES: dict[str, list[Arm]] = {
     "s2b-mixed": S2B_MIXED,
     "s3-decrms": S3_DECRMS,
@@ -104,4 +142,5 @@ STUDIES: dict[str, list[Arm]] = {
     "s4b-long-s2987": S4B_LONG_S2987,
     "s4c-off-65k": S4C_OFF_65K,
     "s4c-off-100k": S4C_OFF_100K,
+    "s5-simplify-ce2": S5_SIMPLIFY_CE2,
 }

@@ -102,6 +102,7 @@ class AEStageConfig:
     encoder_steps: int | None  # None: ``integration_steps``; the renderer always uses ``integration_steps``
     surrogate_weight: float
     probe_weight: float
+    ce_weight_power: float
     signed_mass_weight: float
     signed_mass_tau: float
     surrogate_gradient: bool
@@ -146,10 +147,23 @@ class AETask:
         self.decoders = nn.ModuleDict()
         for name in self.lossy:
             geometry = geometries[name]
-            check_pair(store, surrogate_stage.run_name(name), geometry)
-            check_pair(store, decoder_stage.run_name(name, rms_eps=model.decoder.rms_eps), geometry)
-            self.surrogates[name] = surrogate_stage.load_surrogate(model, geometry, store, self.device)
-            self.decoders[name] = decoder_stage.load_decoder(model, geometry, store, self.device)
+            check_pair(store, surrogate_stage.run_name(name, ce_weight_power=config.ce_weight_power), geometry)
+            check_pair(
+                store,
+                decoder_stage.run_name(
+                    name,
+                    rms_eps=model.decoder.rms_eps,
+                    position=model.decoder.position,
+                    ce_weight_power=config.ce_weight_power,
+                ),
+                geometry,
+            )
+            self.surrogates[name] = surrogate_stage.load_surrogate(
+                model, geometry, store, self.device, ce_weight_power=config.ce_weight_power
+            )
+            self.decoders[name] = decoder_stage.load_decoder(
+                model, geometry, store, self.device, ce_weight_power=config.ce_weight_power
+            )
         self.modules = nn.ModuleDict(
             {
                 "encoder": self.encoder,
@@ -255,15 +269,16 @@ class AETask:
             .clamp_max(1.0)
         )
         power = energy.square()
+        ce_power = self.config.ce_weight_power
         side = {
             # 1 − kept_share, with a live gradient: pushes ‖x‖² from dropped onto kept coordinates.
             "residual_share": ((power * (1.0 - kept_sites)).sum(-1) / power.sum(-1).clamp_min(1e-12)).mean(),
             # live_logits already has frozen decoder params, so this reaches the encoder only.
-            "probe_ce_live": probe_ce(live_logits, code),
+            "probe_ce_live": probe_ce(live_logits, code, power=ce_power),
         }
         terms = {
-            "surrogate_ce": surrogate_ce(surrogate_logits, code),
-            "probe_ce": probe_ce(ce_logits, code),
+            "surrogate_ce": surrogate_ce(surrogate_logits, code, power=ce_power),
+            "probe_ce": probe_ce(ce_logits, code, power=ce_power),
             "surrogate_accuracy": surrogate_accuracy,
             "surrogate_weighted_accuracy": surrogate_weighted,
             "probe_accuracy": probe_accuracy,

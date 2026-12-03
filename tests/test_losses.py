@@ -1,7 +1,8 @@
 import torch
 from torch.nn import functional as F
 
-from lpap.losses import accuracies, flow_matching, sample_bridge_time, signed_mass, weighted_ce
+from lpap.losses import accuracies, flow_matching, probe_ce, sample_bridge_time, signed_mass, surrogate_ce, weighted_ce
+from lpap.lpap import ExactCode
 
 
 def test_weighted_ce_matches_manual():
@@ -9,6 +10,25 @@ def test_weighted_ce_matches_manual():
     weights = torch.rand(2, 5)
     manual = (weights * F.cross_entropy(logits.transpose(1, 2), labels, reduction="none")).sum() / weights.sum()
     assert torch.allclose(weighted_ce(logits, labels, weights), manual)
+
+
+def test_ce_weight_power_squares_amplitudes():
+    code = ExactCode(
+        amplitudes=torch.tensor([[-3.0, 1.0]]),
+        dibs=torch.zeros(1, 2, dtype=torch.long),
+        probes=torch.tensor([[0, 1]]),
+        sources=torch.tensor([[0, 1]]),
+        local_classes=torch.tensor([[1, 2]]),
+    )
+    p_logits = torch.tensor([[[2.0, 0.0], [2.0, 0.0]]])
+    s_logits = torch.tensor([[[0.0, 2.0, 0.0], [0.0, 2.0, 0.0]]])
+    assert torch.allclose(
+        probe_ce(p_logits, code, power=2.0), weighted_ce(p_logits, code.probes, torch.tensor([[9.0, 1.0]]))
+    )
+    assert torch.allclose(
+        surrogate_ce(s_logits, code, power=2.0), weighted_ce(s_logits, code.local_classes, torch.tensor([[9.0, 1.0]]))
+    )
+    assert not torch.allclose(probe_ce(p_logits, code, power=2.0), probe_ce(p_logits, code, power=1.0))
 
 
 def test_weighted_ce_with_zero_weights_is_zero():
