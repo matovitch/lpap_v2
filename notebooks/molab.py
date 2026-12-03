@@ -459,7 +459,7 @@ def ae_train(ae_button, ae_cfg, ae_stage, geometries, image_set, mo, model_confi
 def study_config(mo):
     from lpap import experiments
 
-    study_name = "s5-simplify-ce2"
+    study_name = "s5-combo"
     study_arms = experiments.STUDIES[study_name]
     study_button = mo.ui.run_button(label=f"Run study {study_name}")
     mo.vstack(

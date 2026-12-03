@@ -862,12 +862,16 @@ against our already-completed baseline `s4-soft-decrms-off-s2987` (`schedulefree
    consistency.
 
 **Pre-training on Stage-2 energy bank (~10 min total on RTX PRO 6000, in the same fresh molab session):**
-- `decoder-raw-nopos-{c128_k16,c256_k24,c512_k32}` (`rms_eps = None, position = False, ce_weight_power = 1.0`).
-- `surrogate-ce2-{c128_k16,c256_k24,c512_k32}` (`ce_weight_power = 2.0`).
-- `decoder-raw-ce2-{c128_k16,c256_k24,c512_k32}` (`rms_eps = None, position = True, ce_weight_power = 2.0`).
+- For `s5-combo`: `surrogate-ce2-{c128_k16,c256_k24,c512_k32}` (`ce_weight_power = 2.0`) and
+  `decoder-raw-nopos-ce2-{c128_k16,c256_k24,c512_k32}` (`rms_eps = None, position = False, ce_weight_power = 2.0`).
+- For optional 1-factor follow-ups (`s5-simplify-ce2`): `decoder-raw-nopos-*` (`ce_weight_power = 1.0`) and
+  `decoder-raw-ce2-*` (`position = True, ce_weight_power = 2.0`).
 
-**Stage-5 arms (`s5-simplify-ce2`, 3 × 15k = 45k steps ≈ 4.2h on RTX PRO 6000):**
+**Stage-5 arms (`s5-combo` first — 15k ≈ 1.4h; `s5-simplify-ce2` available for 1-factor attribution if needed):**
 - Control (already run): `s4-soft-decrms-off-s2987` (`schedulefree`, `position = True`, `ce_weight_power = 1.0`, `valA = 5.51` @15k).
+- **`s5-combo-s2987`** (`s5-combo`, running first): all three combined — `optimizer = "adamw"`, `lr = 1.68e-4`,
+  `warmup = 500`, `min_lr_ratio = 1.0` (constant LR), `decoder.rms_eps = None`, `decoder.position = False`,
+  `ce_weight_power = 2.0` (matched `surrogate-ce2-*` & `decoder-raw-nopos-ce2-*` teachers).
 - `s5-adamw-const-s2987`: `optimizer = "adamw"`, `lr = 1.68e-4`, `warmup = 500`, `min_lr_ratio = 1.0` (constant LR).
 - `s5-nopos-s2987`: `schedulefree 1.68e-4`, `decoder.position = False` (matched `decoder-raw-nopos-*` teachers).
 - `s5-cesq-s2987`: `schedulefree 1.68e-4`, `ce_weight_power = 2.0` (matched `surrogate-ce2-*` & `decoder-raw-ce2-*` teachers).

@@ -135,6 +135,23 @@ S5_SIMPLIFY_CE2 = [
     ),
 ]
 
+# S5 combo (pre-registered): combined simplification + a^2 CE run at 15k on seed 2987
+# (constant-LR AdamW + decoder.rms_eps=None + decoder.position=False + ce_weight_power=2.0).
+S5_COMBO = [
+    _arm(
+        "s5",
+        "combo",
+        2987,
+        stop_at=15000,
+        optimizer="adamw",
+        lr=1.68e-4,
+        model_overrides={"decoder.rms_eps": None, "decoder.position": False},
+        min_lr_ratio=1.0,
+        ce_weight_power=2.0,
+        **{"run.budget_minutes": 300},
+    ),
+]
+
 STUDIES: dict[str, list[Arm]] = {
     "s2b-mixed": S2B_MIXED,
     "s3-decrms": S3_DECRMS,
@@ -143,4 +160,5 @@ STUDIES: dict[str, list[Arm]] = {
     "s4c-off-65k": S4C_OFF_65K,
     "s4c-off-100k": S4C_OFF_100K,
     "s5-simplify-ce2": S5_SIMPLIFY_CE2,
+    "s5-combo": S5_COMBO,
 }
