@@ -4,7 +4,7 @@ import pytest
 import torch
 from torch.nn import functional as F
 
-from lpap.codec import decoded_energy, frontend, surrogate_through, visible_candidates
+from lpap.codec import decoded_energy, decoder_through, frontend, surrogate_through, visible_candidates
 from lpap.decoder import Decoder, DecoderConfig
 from lpap.geometry import PairGeometry, PairSpec
 from lpap.losses import probe_ce, surrogate_ce
@@ -85,21 +85,36 @@ def test_frontend_surrogate_call_reaches_tokens_not_params(energy):
     assert all(param.grad is None for param in surrogate.parameters())
 
 
-def test_decoded_energy_forward_is_one_spike_per_bucket(energy):
+def test_decoder_through_reaches_inputs_not_params(energy):
+    surrogate, decoder = make_surrogate(), make_decoder()
+    tokens = GEOMETRY.fold(energy)
+    code = exact_code(energy, GEOMETRY, use_triton=False)
+    inputs = frontend(tokens, code, GEOMETRY, surrogate_through(surrogate, tokens))
+    logits = decoder_through(decoder, inputs)
+    logits.square().sum().backward()
+    assert energy.grad is not None and bool(energy.grad.abs().sum() > 0)
+    assert all(param.grad is None for param in decoder.parameters())
+
+
+def test_decoded_energy_forward_is_soft_scatter(energy):
     code = exact_code(energy, GEOMETRY, use_triton=False)
     inputs = frontend(GEOMETRY.fold(energy), code, GEOMETRY)
     probe_logits = torch.randn(BATCH, 16, GEOMETRY.probe_count)
     decoded = decoded_energy(inputs, probe_logits, GEOMETRY)
-    chosen = GEOMETRY.source_indices(code.dibs, probe_logits.argmax(-1))
-    expected = torch.zeros(BATCH, 64).scatter_add(1, chosen, code.amplitudes)
-    assert torch.equal(decoded.detach(), expected)
+    probs = torch.softmax(probe_logits, dim=-1)
+    expected = torch.zeros(BATCH, 64)
+    for probe in range(GEOMETRY.probe_count):
+        sites = GEOMETRY.source_indices(code.dibs, torch.full_like(code.dibs, probe))
+        expected.scatter_add_(1, sites, code.amplitudes * probs[:, :, probe])
+    assert torch.allclose(decoded.detach(), expected, atol=1e-6)
 
-    oracle = F.one_hot(code.probes, GEOMETRY.probe_count).float()
+    # Sharp oracle logits recover exact hard spikes at the true sources.
+    oracle = F.one_hot(code.probes, GEOMETRY.probe_count).float() * 100.0
     decoded = decoded_energy(inputs, oracle, GEOMETRY).detach()
-    assert torch.equal(decoded.gather(1, code.sources), code.amplitudes)
+    assert torch.allclose(decoded.gather(1, code.sources), code.amplitudes, atol=1e-6)
 
 
-def test_split_probe_st_gradients(energy):
+def test_soft_scatter_gradients(energy):
     code = exact_code(energy, GEOMETRY, use_triton=False)
     amplitudes = code.amplitudes.clone().requires_grad_()
     dib_weights = F.one_hot(code.dibs, GEOMETRY.k_max).float().requires_grad_()
@@ -111,26 +126,25 @@ def test_split_probe_st_gradients(energy):
     decoded = decoded_energy(DecoderInputs(amplitudes, dib_weights, code.dibs), probe_logits, GEOMETRY)
     (decoded * upstream).sum().backward()
 
-    chosen = GEOMETRY.source_indices(code.dibs, probe_logits.argmax(-1))
-    assert torch.equal(amplitudes.grad, upstream.gather(1, chosen))
-
-    reference_logits = probe_logits.detach().clone().requires_grad_()
-    reference_weights = dib_weights.detach().clone().requires_grad_()
+    ref_amplitudes = code.amplitudes.detach().clone().requires_grad_()
+    ref_logits = probe_logits.detach().clone().requires_grad_()
+    ref_weights = dib_weights.detach().clone().requires_grad_()
     site_upstream = upstream[:, GEOMETRY.candidate_sources()]
     soft = (
-        reference_weights[..., None]
-        * torch.softmax(reference_logits, -1)[:, :, None, :]
-        * code.amplitudes[:, :, None, None]
+        ref_weights[..., None]
+        * torch.softmax(ref_logits, -1)[:, :, None, :]
+        * ref_amplitudes[:, :, None, None]
         * site_upstream
     ).sum()
     soft.backward()
-    assert torch.allclose(probe_logits.grad, reference_logits.grad, atol=1e-6)
-    assert torch.allclose(dib_weights.grad, reference_weights.grad, atol=1e-6)
+    assert torch.allclose(amplitudes.grad, ref_amplitudes.grad, atol=1e-6)
+    assert torch.allclose(probe_logits.grad, ref_logits.grad, atol=1e-6)
+    assert torch.allclose(dib_weights.grad, ref_weights.grad, atol=1e-6)
     assert bool(dib_weights.grad.abs().sum() > 0)
 
 
 def test_full_pair_routing(energy):
-    """CEs never reach the energy; reconstruction never reaches the surrogate params."""
+    """CEs never reach the energy; reconstruction never reaches surrogate or decoder params."""
     surrogate, decoder = make_surrogate(), make_decoder()
     upstream = torch.randn(BATCH, 64)
 
@@ -138,9 +152,7 @@ def test_full_pair_routing(energy):
         tokens = GEOMETRY.fold(energy)
         code = exact_code(energy, GEOMETRY, use_triton=False)
         inputs = frontend(tokens, code, GEOMETRY, surrogate_through(surrogate, tokens))
-        reconstruction = (
-            decoded_energy(inputs, decoder(inputs.amplitudes, inputs.dib_weights), GEOMETRY) * upstream
-        ).sum()
+        reconstruction = (decoded_energy(inputs, decoder_through(decoder, inputs), GEOMETRY) * upstream).sum()
         ce_surrogate = surrogate_ce(surrogate(tokens.detach()), code)
         detached = inputs.detach()
         ce_probe = probe_ce(decoder(detached.amplitudes, detached.dib_weights), code)
@@ -155,18 +167,21 @@ def test_full_pair_routing(energy):
         surrogate_grads = [
             p.grad.clone() if p.grad is not None else torch.zeros_like(p) for p in surrogate.parameters()
         ]
-        return energy_grad, surrogate_grads
+        decoder_grads = [p.grad.clone() if p.grad is not None else torch.zeros_like(p) for p in decoder.parameters()]
+        return energy_grad, surrogate_grads, decoder_grads
 
     reconstruction, ce = losses()
-    energy_recon, surrogate_recon = grads(reconstruction)
+    energy_recon, surrogate_recon, decoder_recon = grads(reconstruction)
     assert all(bool((g == 0).all()) for g in surrogate_recon)
+    assert all(bool((g == 0).all()) for g in decoder_recon)
 
     reconstruction, ce = losses()
-    energy_ce, surrogate_ce_grads = grads(ce)
+    energy_ce, surrogate_ce_grads, decoder_ce_grads = grads(ce)
     assert bool((energy_ce == 0).all())
     assert any(bool((g != 0).any()) for g in surrogate_ce_grads)
+    assert any(bool((g != 0).any()) for g in decoder_ce_grads)
 
     reconstruction, ce = losses()
-    energy_total, _ = grads(reconstruction + ce)
+    energy_total, _, _ = grads(reconstruction + ce)
     assert torch.allclose(energy_total, energy_recon, atol=1e-6)
     assert bool(energy_recon.abs().sum() > 0)

@@ -1,9 +1,9 @@
 """Stage 5: the autoencoder over all pairs (FOUNDATION §3, §4.4–4.6, §5).
 
-Forward = inference: encode 4 steps, exact LPAP per pair, decoder, scatter,
-render 4 steps. Gradients follow §3: categorical ST through the frozen-param
-surrogate call, split probe ST in the scatter, surrogate and decoder CEs on
-detached inputs.
+Forward = inference: encode 4 steps, exact LPAP per pair, decoder, soft
+scatter, render 4 steps. Gradients follow §3: categorical ST through the
+frozen-param surrogate call, plain-autograd soft scatter through the
+frozen-param decoder call, surrogate and decoder CEs on detached inputs.
 """
 
 from __future__ import annotations
@@ -16,7 +16,7 @@ import torch
 from schedulefree import AdamWScheduleFree
 from torch import nn
 
-from lpap.codec import decoded_energy, frontend, frozen_call, surrogate_through
+from lpap.codec import decoded_energy, decoder_through, frontend, surrogate_through
 from lpap.data import ImageSet
 from lpap.flow import integrate
 from lpap.gallery import energy_tiles, grid, image_tiles, write_png
@@ -241,14 +241,10 @@ class AETask:
                 routed = surrogate_through(self.surrogates[name], tokens)
         inputs = frontend(tokens, code, geometry, None if routed is None else routed.float())
         detached = inputs.detach()
-        batch = energy.shape[0]
         with self._autocast():
-            # Live inputs for the image loss and detached ones for the probe CE, in one decoder call.
-            probe_logits = self.run_decoders[name](
-                torch.cat([inputs.amplitudes, detached.amplitudes]),
-                torch.cat([inputs.dib_weights, detached.dib_weights]),
-            ).float()
-        live_logits, ce_logits = probe_logits[:batch], probe_logits[batch:]
+            # CE call trains the decoder on detached inputs; live call passes reconstruction grads to the encoder only.
+            ce_logits = self.run_decoders[name](detached.amplitudes, detached.dib_weights).float()
+            live_logits = decoder_through(self.decoders[name], inputs).float() if train else ce_logits
         decoded = decoded_energy(inputs, live_logits, geometry)
         surrogate_accuracy, surrogate_weighted = accuracies(surrogate_logits, code.local_classes, weights)
         probe_accuracy, probe_weighted = accuracies(ce_logits, code.probes, weights)
@@ -259,17 +255,11 @@ class AETask:
             .clamp_max(1.0)
         )
         power = energy.square()
-        probe_live = probe_ce(live_logits, code)
-        if train and self.config.side.probe_ce_live > 0:
-            # Enabled: frozen decoder params, so this term trains the encoder only.
-            with self._autocast():
-                probe_live = probe_ce(
-                    frozen_call(self.decoders[name], inputs.amplitudes, inputs.dib_weights).float(), code
-                )
         side = {
             # 1 − kept_share, with a live gradient: pushes ‖x‖² from dropped onto kept coordinates.
             "residual_share": ((power * (1.0 - kept_sites)).sum(-1) / power.sum(-1).clamp_min(1e-12)).mean(),
-            "probe_ce_live": probe_live,
+            # live_logits already has frozen decoder params, so this reaches the encoder only.
+            "probe_ce_live": probe_ce(live_logits, code),
         }
         terms = {
             "surrogate_ce": surrogate_ce(surrogate_logits, code),

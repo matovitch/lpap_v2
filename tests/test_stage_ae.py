@@ -100,11 +100,12 @@ def test_ae_stage_trains_with_routed_gradients(tmp_path):
     }
     assert grads == {"encoder": True, "renderer": True, "surrogates": True, "decoders": True}
 
-    # The surrogate is trained by its CE only: the image loss alone leaves its params untouched.
+    # Surrogates and decoders are trained by their CEs only: the image loss alone leaves their params untouched.
     task.optimizer.zero_grad(set_to_none=True)
     _, metrics, _, _ = task._forward(images.sample_train(4, torch.Generator().manual_seed(0)), train=True)
     metrics["image_l2"].backward()
     assert all(p.grad is None for p in task.surrogates.parameters())
+    assert all(p.grad is None for p in task.decoders.parameters())
     assert any(p.grad is not None and p.grad.abs().sum() > 0 for p in task.encoder.parameters())
 
     # Measured routing matches §3.6; side terms reach the encoder and nothing they must not.
@@ -122,13 +123,13 @@ def test_ae_stage_trains_with_routed_gradients(tmp_path):
         )
     }
     assert reached == {
-        "image_l2": {"encoder", "renderer", "decoders"},
+        "image_l2": {"encoder", "renderer"},
         "surrogate_ce": {"surrogates"},
         "probe_ce": {"decoders"},
         "signed_mass": {"encoder"},
         "residual_share": {"encoder"},
         "usage_kl": {"encoder"},
-        "probe_ce_live": {"encoder", "decoders"},
+        "probe_ce_live": {"encoder"},
     }
 
     # Fresh encoder = stage-1 flow, so the exploration metric starts at 1.

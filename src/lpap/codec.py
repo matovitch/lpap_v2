@@ -47,6 +47,11 @@ def surrogate_through(surrogate: nn.Module, tokens: Float[torch.Tensor, "batch c
     return frozen_call(surrogate, tokens)
 
 
+def decoder_through(decoder: nn.Module, inputs: DecoderInputs) -> torch.Tensor:
+    """Live reconstruction call (§3.4): decoder inputs live, decoder params detached."""
+    return frozen_call(decoder, inputs.amplitudes, inputs.dib_weights)
+
+
 def frontend(
     tokens: Float[torch.Tensor, "batch c p"],
     code: ExactCode,
@@ -73,23 +78,16 @@ def decoded_energy(
     probe_logits: Float[torch.Tensor, "batch c p"],
     geometry: PairGeometry,
 ) -> Float[torch.Tensor, "batch n"]:
-    """One spike per bucket at the decoder's probe, split probe ST (§3.3).
+    """Soft scatter over the decoder's probe distribution (§3.3).
 
-    ``a`` gets its true gradient at the chosen site; ``ℓ`` and ``w`` get the
-    gradient of a soft scatter built on ``a.detach()``.
+    Forward scatters ``a_b · softmax(ℓ_b)_p`` to ``s(b, d*_b, p)`` (exact expectation
+    under the decoder posterior). Backward is plain autograd through ``a``, ``ℓ``, and ``w``.
     """
     amplitudes = inputs.amplitudes
     batch = amplitudes.shape[0]
-    zeros = amplitudes.new_zeros(batch, geometry.value_count)
-    chosen = geometry.source_indices(inputs.dibs, probe_logits.argmax(-1))
-    hard = zeros.scatter_add(1, chosen, amplitudes)
-
-    probe_probs = torch.softmax(probe_logits, dim=-1).to(amplitudes.dtype)
+    probe_probs = torch.softmax(probe_logits.float(), dim=-1).to(amplitudes.dtype)
     mass = (
-        inputs.dib_weights.unsqueeze(-1).to(amplitudes.dtype)
-        * probe_probs.unsqueeze(-2)
-        * amplitudes.detach()[:, :, None, None]
+        inputs.dib_weights.unsqueeze(-1).to(amplitudes.dtype) * probe_probs.unsqueeze(-2) * amplitudes[:, :, None, None]
     )
     sites = geometry.candidate_sources().flatten().expand(batch, -1)
-    soft = zeros.scatter_add(1, sites, mass.flatten(1))
-    return hard + (soft - soft.detach())
+    return amplitudes.new_zeros(batch, geometry.value_count).scatter_add(1, sites, mass.flatten(1))

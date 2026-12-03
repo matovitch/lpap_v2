@@ -180,8 +180,13 @@ the scatter.
 | Input | `a`, `w`, `ℓ` |
 | Output | decoded energy `ê ∈ ℝ^{B×N}` |
 
-Forward: one spike per bucket, `ê = scatter_add(a_b → s(b, d_b, argmax ℓ_b))`,
-zero elsewhere (collisions sum) **[§3: probe ST]**.
+Forward: soft scatter over the decoder's probe distribution,
+`ê = scatter_add(w_{b,d} · softmax(ℓ_b)_p · a_b → s(b, d, p))` (since
+`w_b = one_hot(d*_b)`, this scatters `a_b · softmax(ℓ_b)_p` to `s(b, d*_b, p)`,
+summing collisions). Because the decoder is trained on `probe_ce` only,
+`softmax(ℓ_b)` is a calibrated posterior and `ê` is the conditional expectation
+`E[x_kept | a, d]` — conveying decoder uncertainty directly to the renderer
+without an extra channel or straight-through estimator.
 Lossless pair: `ê = x` (identity, no surrogate or decoder).
 
 ### 2.8 Pair bundle
@@ -200,9 +205,10 @@ stage; teacher stages (§5) use plain autograd on detached inputs.
 1. **The forward is always the real code.** Selection in the AE forward is
    exact LPAP, so the decoder and renderer only ever see codes that inference
    will produce. ST-vs-exact gap is zero by construction; no finetune stage.
-2. **The surrogate is a differentiable model of LPAP, not a policy.** Its
-   parameters are trained only by the surrogate CE. Reconstruction gradients
-   pass *through* it (to tokens, hence the encoder) without updating it.
+2. **Surrogates and decoders are differentiable models of LPAP, not policies.**
+   Their parameters are trained only by their own CEs (`surrogate_ce`,
+   `probe_ce`). Reconstruction gradients pass *through* them (to tokens /
+   `(a, w)`, hence the encoder) without updating them.
 3. **Use the true gradient whenever one exists.** ST surrogates only replace
    the gradient of a discrete choice (argmax), never that of a value.
 4. Targets, labels and loss weights are always detached.
@@ -227,35 +233,36 @@ d      = d*                              # integer, no grad
 | `a_b` | `x[i*_b]` (= `a*_b`) | to `V` only at the winner `c*_b` (true gradient, no smear); to `z` via `V_c · ∂q_c` |
 | `w_b` | `one_hot(d*_b)` | to `z` via the per-dib marginal of `q` |
 
-### 3.3 Scatter: probe ST, split form (per lossy pair)
+### 3.3 Scatter: soft scatter, plain autograd (per lossy pair)
 
 ```
-p̂      = argmax ℓ                         # decoder choice
-h      = scatter_add(a_b → s(b, d_b, p̂_b))                          # live in a
-u      = scatter_add(w_{b,d} · softmax(ℓ_b)_p · a_b.detach() → s(b, d, p))
-ê      = h + (u − u.detach())             # forward == h exactly
+ℓ      = decoder_frozen(a, w)             # params detached, (a, w) live (3.4)
+ê      = scatter_add(w_{b,d} · softmax(ℓ_b)_p · a_b → s(b, d, p))
 ```
+
+No `argmax` and no straight-through estimator: forward equals inference
+exactly, and backward is exact native autograd everywhere.
 
 | Receiver | Gradient |
 | --- | --- |
-| `a_b` | `∂L/∂ê` at the chosen site only (its true gradient) |
-| `ℓ_b` | through `softmax(ℓ_b)`: rewards sites where the loss wants mass `a_b` |
-| `w_b` | `Σ_p softmax(ℓ_b)_p a_b ∂L/∂ê[s(b,d,p)]`: rewards dibs whose collision set the loss prefers, then flows to `z` → tokens |
+| `a_b` | `Σ_p softmax(ℓ_b)_p ∂L/∂ê[s(b, d*_b, p)]`, plus through `ℓ_b` into `(a, w)` |
+| `ℓ_b` | through `softmax(ℓ_b)`: passes through frozen decoder params back to `(a, w)` → encoder, without updating decoder weights |
+| `w_b` | `Σ_p softmax(ℓ_b)_p a_b ∂L/∂ê[s(b, d, p)]` (plus through `ℓ_b`): rewards dibs whose collision set the loss prefers, then flows to `z` → tokens |
 
-Rejected: v3 `ê = h.detach() + (u − u.detach())`, which routes the
-amplitude gradient through the soft probe mix (`Σ_p σ_p g_p` instead of `g_p̂`).
+### 3.4 Surrogate and decoder: two calls, two roles
 
-### 3.4 Surrogate: two calls, two roles
-
-- **CE call:** `z_ce = surrogate(tokens.detach())`. Params live, tokens
-  detached: the CE trains the surrogate only, never the encoder.
-- **Frontend call:** `z = functional_call(surrogate, params.detach(), tokens)`.
-  Tokens live, params detached: reconstruction gradients reach the encoder
-  through the surrogate but do not update it.
-- RMS input normalisation `ρ` is live (plain autograd). LPAP is
-  scale-invariant; with `ε > 0` the normalised surrogate is only
-  approximately so (exact away from `x ≈ 0`).
-- Cost: two surrogate forwards per pair per step (one without param grads).
+- **CE calls:** `z_ce = surrogate(tokens.detach())` and
+  `ℓ_ce = decoder(a.detach(), w.detach())`. Params live, inputs detached: each
+  CE trains its own module only, never the encoder.
+- **Live calls:** `z = functional_call(surrogate, params.detach(), tokens)` and
+  `ℓ = functional_call(decoder, params.detach(), (a, w))`. Inputs live, params
+  detached: reconstruction gradients reach the encoder through both modules
+  without updating either's weights.
+- RMS input normalisation `ρ` is live (plain autograd) in both modules. LPAP is
+  scale-invariant; with `ε > 0` the normalised modules are only approximately
+  so (exact away from `x ≈ 0`).
+- Cost: two surrogate forwards and two decoder forwards per pair per training
+  step (one without param grads; validation needs only one decoder forward).
 - Hypothesis to validate: a surrogate trained only by CE has a *useful*
   Jacobian w.r.t. tokens (CE accuracy alone does not guarantee it; a
   saturated softmax gives no selection gradient). Baseline for comparison:
@@ -275,7 +282,7 @@ amplitude gradient through the soft probe mix (`Σ_p σ_p g_p` instead of `g_p̂
 
 | Source of gradient | encoder `v_i2e` | renderer `v_e2i` | surrogate | decoder |
 | --- | :-: | :-: | :-: | :-: |
-| Image loss, lossy pair | ✓ (via `a` and via `z`/`w`) | ✓ | ✗ | ✓ (via `ℓ`) |
+| Image loss, lossy pair | ✓ (via `a`, `ℓ`, and `z`/`w`) | ✓ | ✗ | ✗ |
 | Image loss, lossless pair | ✓ | ✓ | — | — |
 | Surrogate CE | ✗ | ✗ | ✓ | ✗ |
 | Probe CE | ✗ | ✗ | ✗ | ✓ |
@@ -363,9 +370,10 @@ CE_probe = Σ_{n,b} |a*_{n,b}| · CE(ℓ_{n,b}, p*_{n,b}) / max(Σ_{n,b} |a*_{n,
 
 Trains: the decoder only. In AE the CE is computed on
 `decoder(a.detach(), w.detach())`, so it never reaches the encoder or the
-surrogate path. This needs a second decoder forward. The image-loss forward
-keeps `(a, w)` live, because "make the code decodable" is a signal the encoder
-needs. Logged: accuracy and weighted accuracy of `p̂ = p*`.
+surrogate path. The image-loss forward uses `decoder_frozen(a, w)` (§3.4) —
+inputs live, decoder params detached — so "make the code decodable" still
+reaches the encoder while decoder weights update from `CE_probe` only. Logged:
+accuracy and weighted accuracy of `p̂ = p*`.
 
 ### 4.4 Image reconstruction (AE)
 
@@ -373,8 +381,9 @@ needs. Logged: accuracy and weighted accuracy of `p̂ = p*`.
 L2^{(r)} = mean (Î^{(r)} − I)²,     L_img = mean_r L2^{(r)}     # equal weights, lossless included
 ```
 
-Trains: renderer, decoder (`ℓ` via §3.3), encoder (via `a`, and via `w`/`z`
-through the frozen surrogate).
+Trains: renderer and encoder (via `a`, via `ℓ` through the frozen decoder, and
+via `w`/`z` through the frozen surrogate). Neither surrogate nor decoder
+weights are updated by `L_img`.
 
 ### 4.5 Signed mass (AE)
 
@@ -431,9 +440,10 @@ is recorded in the §5 notes. Fewer sticks is the goal; a term that is never
 needed is never enabled.
 
 Every side term trains the **encoder only**. They are properties of the
-energy: `residual_share` and `usage_kl` depend on `x` alone, and an enabled
-`probe_ce_live` calls the decoder with detached params (as §3.4 does for the
-surrogate). The own-module CEs of §4.2–4.3 already reach only their module.
+energy: `residual_share` and `usage_kl` depend on `x` alone, and
+`probe_ce_live` reuses `ℓ = decoder_frozen(a, w)` (§3.4), whose decoder params
+are already detached. The own-module CEs of §4.2–4.3 already reach only their
+module.
 
 | Priority | Term | Definition | Fixes | Trigger |
 | - | --- | --- | --- | --- |
@@ -478,7 +488,7 @@ end-to-end pipeline runner.
 | 2 | Energy bank | images | — (no params) | flow | — | 4-step i2e encode of every image (fp32), held in GPU memory as float16, never stored |
 | 3 | Surrogates (per lossy pair) | bank rows | surrogate | — | §4.2 | 938 steps × batch 1024 (v3's 960k samples per pair), lr 2.8e-3 (warmup 50 + cosine), bf16 training forward; best = lowest validation `surrogate_ce` |
 | 4 | Decoders (per lossy pair) | bank rows, exact codes | decoder | — (no surrogate) | §4.3 | v3 budgets: 938 × 1024 (c128, lr 2.8e-3), 1875 × 512 (c256, lr 2.0e-3), 3750 × 256 (c512, lr 1.4e-3); best = lowest validation `probe_ce` |
-| 5 | AE (all pairs) | images | encoder, renderer, decoders; surrogates by CE only | — | §4.6 | v3 budget: 35k steps × batch 64, lr 2.8e-5 (warmup 500 + cosine), bf16 flow/surrogate/decoder calls, one renderer call for all pairs; best = lowest validation mean `image_l2` |
+| 5 | AE (all pairs) | images | encoder, renderer (`image_l2`); surrogates and decoders by CE only | — | §4.6 | v3 budget: 35k steps × batch 64, lr 2.8e-5 (warmup 500 + cosine), bf16 flow/surrogate/decoder calls, one renderer call for all pairs; best = lowest validation mean `image_l2` |
 
 Notes:
 - Stage 4 first-run validation at the full v3 budgets: `c128_k16` probe CE
@@ -557,7 +567,7 @@ lpap_v2/
     flow.py       # field, Euler integration
     surrogate.py
     decoder.py
-    codec.py      # §3: frontend ST, split probe ST, two-role surrogate call
+    codec.py      # §3: frontend ST, soft scatter, frozen-param surrogate/decoder calls
     losses.py     # §4
     stages/       # flow, bank, surrogate, decoder, ae: one train loop each
     runtime/      # config loader, checkpoint, hub, sqlite log, notify, run loop
@@ -569,9 +579,9 @@ Rules:
 - Every §3 behaviour is tested in `tests/test_codec.py`: forward equals the
   exact code bit-for-bit (fp32 and bf16); with `z` held constant, the direct
   `V` gradient of `a` is nonzero only at the winning coordinate (the `z` path
-  is tested separately); surrogate params receive no reconstruction
-  gradient; CEs never reach the encoder; split probe ST amplitude gradient
-  is `g_p̂`; `w` receives gradient through `u`.
+  is tested separately); surrogate and decoder params receive no reconstruction
+  gradient; CEs never reach the encoder; soft scatter forward and gradients
+  match exact autograd through `a`, `ℓ`, and `w`.
 - jaxtyping shape annotations on tensor APIs.
 - Ruff lint + format; pytest.
 - Precision: bf16 autocast for the transformers and the flow training
