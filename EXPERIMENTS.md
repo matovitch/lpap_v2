@@ -645,6 +645,57 @@ single-seed ridge crossing?
   - Inspect step 6k and step 10k trajectories (`gather_area`, `gather_span`, `usage_kl`, `image_l2`, `oracle_probes`)
     in both cases.
 
+### S4 results (completed 2026-12-03, RTX PRO 6000, commit `0bfb493`)
+
+**Matched Stage-4 `decoder-raw-*` teachers (`rms_eps = None`, trained on the same Stage-2 bank):**
+- `decoder-raw-c128_k16`: `probe_ce = 1.9136`, `w_acc = 0.2633` (RMS `decoder-c128_k16`: `1.9183 / 0.2633`).
+- `decoder-raw-c256_k24`: `probe_ce = 1.1478`, `w_acc = 0.4759` (RMS `decoder-c256_k24`: `1.1503 / 0.4750`).
+- `decoder-raw-c512_k32`: `probe_ce = 0.4509`, `w_acc = 0.7607` (RMS `decoder-c512_k32`: `0.4462 / 0.7641`).
+
+**Validation trajectories (`valA` from `log.sqlite`, L2 ×1e-3, `bad_values = 0` on all 4 arms):**
+
+| Arm | 2k | 4k | 6k (`area/span`) | 8k | 10k (`area/span`) | peak `area/span` (step) | `c128 / c256 / c512 / ll` @10k | `kept128` | `pwacc128` | `ukl` (`valA`) |
+|---|---:|---:|---:|---:|---:|---|---|---:|---:|---:|
+| `s2a-sf-lr6x-s2988` (ref, hard) | — | — | — | — | 6.94 (`41.4 / 20.1`) | — | — | — | — | — |
+| `s2b-sf-lr6x-s2987` (ref, hard) | — | — | `7.92 (54.2 / 40.6)` | — | 7.04 (`42.3 / 24.7`) | — | — | — | — | — |
+| `s3-decrms-sf-lr6x-s2988` (ref, hard) | — | — | `8.56 (64.4 / 33.7)` | — | 7.58 | — | — | — | — | — |
+| **`s4-soft-decrms-off-s2987`** | 9.78 | 7.67 | **6.80 (`24.4 / 12.9`)** | 6.32 | **5.99 (`22.8 / 12.2`)** | `29.6 @3k / 16.0 @2k` | **13.78 / 7.42 / 2.35 / 0.40** | **0.871** | **0.737** | 0.350 |
+| `s4-soft-decrms-on-s2987` | 9.80 | 7.84 | 7.08 (`32.6 / 15.6`) | 6.62 | 6.33 (`31.8 / 14.6`) | `40.2 @3k / 20.3 @3k` | 14.21 / 8.04 / 2.65 / 0.43 | 0.862 | 0.735 | 0.331 |
+| `s4-soft-decrms-on-s2988` | 9.91 | 8.16 | 7.33 (`37.0 / 16.7`) | 6.78 | 6.40 (`30.8 / 14.9`) | `47.3 @3.5k / 21.4 @2.5k` | 14.20 / 8.11 / 2.79 / 0.48 | 0.864 | 0.715 | 0.399 |
+| `s4-soft-decrms-off-s2988` | 10.02 | 8.34 | 7.51 (`28.2 / 15.5`) | 6.94 | 6.56 (`30.1 / 17.9`) | `30.1 @10k / 17.9 @10k` | 15.06 / 8.08 / 2.62 / 0.46 | 0.854 | 0.699 | **0.214** |
+
+**Independent fp32 forensic audit on `best.pt` (step 10,000; 2,048 unseen `valB` images, 32-image footprints):**
+
+| Arm | `valA` / `valB` soft | `valB` hard | `valB` oracle | `dec_pen` (soft−orac) | `c128 / c256 / c512 / ll` (`valB` soft) | `maxP` (`>50` / `dead`) | `rms` (`pos`/`neg`) | 32-img `area` mean/med | 32-img `span` mean/med | `dW` enc / ren / dec / sur |
+|---|---:|---:|---:|---:|---|---|---|---:|---:|---|
+| **`off-s2987`** | **6.00 / 6.13** | **7.24** | **4.11** | +2.01 (`+4.22/+2.75/+1.08`) | **14.26 / 7.52 / 2.33 / 0.40** | **0.54 (2 / 0)** | 0.444 (0.115/0.117) | **21.4 / 16.9** | **10.5 / 9.1** | 12.7% / 20.8% / 15.4% / 17.7% |
+| `on-s2987` | 6.33 / 6.48 | 7.45 | 4.54 | **+1.94 (`+3.89/+2.73/+1.15`)** | 14.69 / 8.17 / 2.63 / 0.44 | 0.63 (4 / 0) | 0.469 (0.124/0.127) | 27.9 / 23.4 | 12.4 / 11.5 | 12.7% / 21.0% / 15.0% / 17.6% |
+| `on-s2988` | 6.39 / 6.52 | 7.67 | 4.52 | +2.01 (`+4.07/+2.74/+1.22`) | 14.62 / 8.19 / 2.79 / 0.50 | 0.64 (4 / 0) | 0.507 (0.121/0.149) | 35.5 / 30.9 | 16.0 / 14.0 | 13.2% / 21.3% / 15.0% / 17.6% |
+| `off-s2988` | 6.60 / 6.75 | 8.13 | 4.61 | +2.15 (`+4.55/+2.84/+1.19`) | 15.76 / 8.16 / 2.62 / 0.47 | 0.64 (3 / 0) | 0.456 (0.116/0.132) | 27.0 / 22.8 | 14.0 / 12.3 | 12.6% / 20.2% / 15.3% / 17.7% |
+
+**Verdict & takeaways:**
+- **H14a strongly confirmed:** Every S4 arm beats hard-scatter S2a (`6.94`), S2b (`7.04`), and S3 (`7.58`) at 10k,
+  with `off-s2987` (`valA 5.99`, `valB 6.13`) already surpassing 15k S2a/S2b (`valA 6.33–6.37`) in two-thirds of
+  the steps. On the exact same checkpoints, soft scatter beats hard argmax scatter by `−1.0` to `−1.4e-3`
+  overall (`−2.25` to `−3.60e-3` at `c128`, `−1.11` to `−1.34` at `c256`, `−0.50` to `−0.58` at `c512`), and
+  reconstructions across all 4 galleries are completely speckle-free (`c512` nearly indistinguishable from ground
+  truth). All 4 curves are still descending cleanly at 10k.
+- **H14b — global-basin bifurcation eliminated, subtle RMS-norm signature remains:**
+  - All 4 arms landed cleanly in the **local-footprint basin** (`32-img area 21.4–35.5, span 10.5–16.0`,
+    nowhere near S3's global plateau `area 60.4, span 29.8`). Removing `image_l2` updates from decoder weights +
+    switching to soft scatter prevented the S3 global-basin trap across both seeds and both RMS settings.
+  - Even inside the local basin, `RMS=on` vs `RMS=off` shows a repeatable fingerprint across both seeds:
+    - **`RMS=on`** still displays a mild early footprint expansion hump at steps 2.5k–3.5k (`area 40.2–47.3,
+      span 20.3–21.4`) before settling with very low seed variance (`valB 6.48 / 6.52`) and slightly smaller
+      `c128` decoder penalty (`+3.89 / +4.07` vs `+4.22 / +4.55`).
+    - **`RMS=off`** never expands early (`peak area ≤ 30.1`), finishes with tighter 32-image footprints
+      (`area 21.4 / 27.0` vs `27.9 / 35.5`), better `c512` and `ll` on both seeds (`c512: 2.33/2.62` vs
+      `2.63/2.79`; `ll: 0.40/0.47` vs `0.44/0.50`), bounded `energy_rms` (`0.444–0.456`, zero scale runaway),
+      and the strongest single run (`off-s2987`, `valB 6.13`, `oracle 4.11`), though with wider seed spread
+      (`6.13` vs `6.75`).
+- **Open question:** mean `valB` across 2 seeds is close (`off` `6.44` vs `on` `6.50`), and neither configuration
+  has plateaued at 10k.
+
 ## Planned (not pre-registered yet)
 
 - **S3: encoder steps × exploration.** A 2 × 2 design: encoder 4 / 8 steps (renderer 4) × no exploration / the
