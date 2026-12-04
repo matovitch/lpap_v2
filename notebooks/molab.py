@@ -122,10 +122,11 @@ def images(device, images_button, mo, root, storage):
 
 @app.cell
 def _(mo):
+    import struct as _struct
     import time as _time
 
     def progress_view(title):
-        """Progress callback for ``runtime.run``: loss curve + best gallery, redrawn at most every 5 s."""
+        """Progress callback for ``runtime.run``: loss curve + cached best gallery."""
         from lpap.runtime.log import read_series
         from lpap.runtime.plot import loss_curve_svg
 
@@ -135,14 +136,14 @@ def _(mo):
             "validation": {},
             "gallery": None,
             "gallery_mtime": 0.0,
-            "gallery_bytes": None,
+            "gallery_view": None,
         }
 
         def update(event):
             last.update({key: value for key, value in event.items() if key in ("train", "validation", "gallery")})
             now = _time.monotonic()
             force = "validation" in event or event["step"] == event["target"]
-            if not force and now - last["time"] < 5.0:
+            if not force and now - last["time"] < 20.0:
                 return
             last["time"] = now
             metric = event.get("best_metric", "loss")
@@ -171,16 +172,23 @@ def _(mo):
             if gallery is not None and gallery.is_file():
                 mtime = gallery.stat().st_mtime
                 if mtime != last["gallery_mtime"]:
-                    last["gallery_bytes"] = gallery.read_bytes()
+                    data = gallery.read_bytes()
+                    style = {"max-width": "100%", "height": "auto"}
+                    if data[:8] == b"\x89PNG\r\n\x1a\n" and len(data) >= 24:
+                        w, h = _struct.unpack(">II", data[16:24])
+                        style["width"] = f"{w}px"
+                        style["aspect-ratio"] = f"{w} / {h}"
+                    # Cache the mo.image Html widget so marimo reuses one stable /@file URL.
+                    last["gallery_view"] = mo.image(data, style=style)
                     last["gallery_mtime"] = mtime
-                if last["gallery_bytes"] is not None:
+                if last["gallery_view"] is not None:
                     caption = (
                         f"_Best gallery (step {best_step:,}, `{metric}` = {best:.5g})_"
                         if best_step is not None
                         else "_Best gallery_"
                     )
                     views.append(mo.md(caption))
-                    views.append(mo.image(last["gallery_bytes"]))
+                    views.append(last["gallery_view"])
             rows = [
                 f"| {split} | {name} | {value:.5g} |"
                 for split in ("train", "validation")
