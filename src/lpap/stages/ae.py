@@ -103,7 +103,6 @@ class AEStageConfig:
     restorer_steps: int | None  # None or 0: disabled; > 0: per-pair FlowField frontend before renderer
     surrogate_weight: float
     probe_weight: float
-    restorer_energy_weight: float
     ce_weight_power: float
     signed_mass_weight: float
     signed_mass_tau: float
@@ -140,8 +139,6 @@ class AETask:
         self.config = config
         if config.restorer_steps is not None and config.restorer_steps < 0:
             raise ValueError(f"restorer_steps must be non-negative, got {config.restorer_steps}")
-        if config.restorer_energy_weight < 0:
-            raise ValueError(f"restorer_energy_weight must be non-negative, got {config.restorer_energy_weight}")
         self.restorer_steps = config.restorer_steps or 0
         self.geometries = geometries
         self.lossy = [name for name, geometry in geometries.items() if not geometry.is_lossless]
@@ -334,12 +331,7 @@ class AETask:
             pair_decoded, terms, pair_side = self._lossy(name, energy, train=train)
             if self.restorer_steps > 0:
                 restored = self._restore(name, pair_decoded)
-                if train and config.restorer_energy_weight > 0:
-                    # Detach both inputs and target so auxiliary energy L2 trains R_c only (no encoder scale drift).
-                    energy_pred = self._restore(name, pair_decoded.detach())
-                else:
-                    energy_pred = restored.detach()
-                terms["restorer_energy_l2"] = (energy_pred.float() - energy.detach().float()).square().mean()
+                terms["restorer_energy_l2"] = (restored.detach().float() - energy.detach().float()).square().mean()
                 pair_decoded = restored
             decoded.append(pair_decoded)
             pair_sides.append(pair_side)
@@ -362,8 +354,6 @@ class AETask:
                 metrics["restorer_energy_l2"] = torch.stack(
                     [metrics[f"restorer_energy_l2_{name}"] for name in self.lossy]
                 ).mean()
-                if config.restorer_energy_weight > 0:
-                    loss = loss + config.restorer_energy_weight * metrics["restorer_energy_l2"]
         metrics["loss"] = loss
         side = {key: torch.stack([pair[key] for pair in pair_sides]).mean() for key in (pair_sides or [{}])[0]}
         side["usage_kl"] = usage_kl(energy)
@@ -454,7 +444,7 @@ class AETask:
             _, metrics, _, side = self._forward(image, train=True)
             terms = {
                 key: metrics[key]
-                for key in ("image_l2", "signed_mass", "surrogate_ce", "probe_ce", "restorer_energy_l2")
+                for key in ("image_l2", "signed_mass", "surrogate_ce", "probe_ce")
                 if key in metrics and metrics[key].requires_grad
             }
             terms.update(side)

@@ -292,7 +292,7 @@ def test_per_pair_restorer_identity_routing_and_resume(tmp_path):
     train_metrics["image_l2_lossless"].backward()
     assert all(p.grad is None or p.grad.abs().sum() == 0 for p in task.restorers.parameters())
 
-    # Gradient routing with restorer_energy_weight=0 (pure end-to-end image_l2).
+    # Pure end-to-end image_l2 gradient routing with per-pair restorers.
     norms = task.gradient_norms(batch)
     reached = {
         term: {key.rsplit("_", 1)[1] for key in norms if key.rsplit("_", 1)[0] == f"grad_{term}"}
@@ -316,13 +316,6 @@ def test_per_pair_restorer_identity_routing_and_resume(tmp_path):
         "probe_ce_live": {"encoder"},
     }
     assert all(not key.startswith("grad_restorer_energy_l2_") for key in norms)
-
-    # Auxiliary energy L2 reaches restorers only when restorer_energy_weight > 0.
-    aux_cfg = load(ae.AEStageConfig, "ae", {**base_overrides, "restorer_steps": 2, "restorer_energy_weight": 0.1})
-    aux_task = ae.AETask(model, aux_cfg, geometries, images, store)
-    aux_norms = aux_task.gradient_norms(batch)
-    aux_reached = {key.rsplit("_", 1)[1] for key in aux_norms if key.rsplit("_", 1)[0] == "grad_restorer_energy_l2"}
-    assert aux_reached == {"restorers"}
 
     # Full train + checkpoint reload round-trip.
     result = ae.train(model, cfg, geometries, images, store, name="ae-restorer")
