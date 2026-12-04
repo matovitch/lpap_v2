@@ -298,6 +298,30 @@ S7_DC_CONTROL = [
     ),
 ]
 
+# S7 anchor 65k continuation: resume s7-anchor-s2987 from 15k → 65k (+50k steps, ~5.2h on fresh RTX PRO 6000)
+# to test whether eliminating global DC drift removes S6's 20k–50k oscillation and beats S6's 50k record (4.174e-3).
+S7_ANCHOR_65K = [
+    _arm(
+        "s7",
+        "anchor",
+        2987,
+        stop_at=65000,
+        optimizer="adamw",
+        lr=1.68e-4,
+        model_overrides={
+            "normalize": True,
+            "prior.kind": "normal",
+            "decoder.rms_eps": None,
+            "decoder.position": False,
+        },
+        min_lr_ratio=1.0,
+        ce_weight_power=2.0,
+        restorer_steps=2,
+        energy_mean="image",
+        **{"run.budget_minutes": 340},
+    ),
+]
+
 STUDIES: dict[str, list[Arm]] = {
     "s2b-mixed": S2B_MIXED,
     "s3-decrms": S3_DECRMS,
@@ -313,4 +337,5 @@ STUDIES: dict[str, list[Arm]] = {
     "s6-norm-normal-rc2-sf": S6_NORM_NORMAL_RC2_SF,
     "s6-norm-normal-rc2-65k": S6_NORM_NORMAL_RC2_65K,
     "s7-dc-control": S7_DC_CONTROL,
+    "s7-anchor-65k": S7_ANCHOR_65K,
 }

@@ -1170,6 +1170,50 @@ Ran on the reused 4.1h-old RTX PRO 6000 sandbox (reclaimed around ~6h total cont
 - **Decision rule:** Whichever arm beats S6 (`< 4.904e-3` raw-equiv @ 15k) cleanly becomes the new base for the 65k+
   run (with WSD cooldown).
 
+### `s7-anchor-s2987` & `s7-center-s2987` 15k Results (2026-12-04, fresh RTX PRO 6000, commit `051c1e7`)
+
+Both arms completed **15,000 / 15,000 steps** cleanly in one fresh molab session (~3.4h total) and auto-shut down after
+uploading `best.pt`, `last.pt`, `log.sqlite`, and `gallery.png` to `matovitch/lpap-v2-runs`.
+
+**Head-to-head summary (`valA` raw `[0, 1]` MSE ×1e-3 via `× 0.0634692`, seed `2987`):**
+
+| Metric | `s6` (free DC) | `s7-sm5e4` (12.5k) | **`s7-anchor`** (`e − ē + x̄`) | **`s7-center`** (`e − ē`) |
+|---|---:|---:|---:|---:|
+| **Best `valA`** (step) | **4.904** (15k) | 5.954 (12.5k) | **4.997** (14.5k) | **4.991** (15k) |
+| **`10k–15k` median `valA`** | 5.235 | — | 5.212 | **5.168** |
+| **`10k–15k` `sd` / `max_up_jump`** | `0.227` / `+0.548` | — | **`0.159` / `+0.182`** | `0.229` / `+0.622` |
+| **Best pairs** (`c128 / 256 / 512 / ll`) | `11.14 / 6.10 / 2.12 / 0.26` | `13.35 / 7.09 / 2.73 / 0.64` | `11.23 / 6.28 / 2.22 / 0.26` | **`11.14 / 6.08`** `/ 2.28 / 0.47` |
+| **`10k–15k` `energy_mean`** | `+0.031..+0.377` | `|≤ 0.05|` | **`-0.0305` (exact const)** | **`0.0000` (exact)** |
+| **`15k` `kept_share_c128` / `top10`** | `0.856` / `0.825` | — | `0.831` / `0.796` | **`0.880` / `0.854`** |
+| **`15k` `pAcc`** (`c128 / 256 / 512`) | `0.729 / 0.815 / 0.902` | — | **`0.766 / 0.846 / 0.918`** | `0.721 / 0.805 / 0.893` |
+| **`15k` `energy_std` / `s1_corr`** | `0.778` / `0.362` | — | `1.518` / `0.254` | **`0.811`** / `0.233` |
+| **`15k` `RcL2` (`÷ e_std²`)** | `0.0401` (`0.066`) | `0.068` | `0.1413` (**`0.061`**) | `0.0626` (`0.095`) |
+| **`10k–15k` `gather_span`** | `10.7–12.8` | `21–44` | **`9.8–12.9`** | `11.4–35.7` |
+| **Train `grad_norm` p50 (`≥5k`) / clip** | `0.446` / `0.7%` | — | **`0.275` / `0.0%`** | `0.528` / `1.0%` |
+
+- **Key findings:**
+  1. Both architectural fixes killed global DC drift completely and crushed `s7-sm5e4` (−16%), beating S6 on `10k–15k`
+     median `valA` (`5.168` / `5.212` vs `5.235`) and matching S6's single-step best within `< 2%` (`4.991` / `4.997`
+     vs `4.904`).
+  2. **`s7-anchor` is by far the calmest trajectory:** 3× smaller `10k–15k` upward validation jumps (`+0.182` vs
+     `+0.548` / `+0.622`), 2× lower `grad_norm` (`0.275`, `0.0%` clip `≥5k`), `+3.7pp` higher `c128` decoder accuracy
+     (`0.766`), crisp `lossless = 0.26`, and tight local footprints (`span = 9.8–12.9`). Because `1.0 · x̄` has
+     `std = 0.355` (vs S6's learned `0.262`), the encoder scaled `energy_std` up to `1.42–1.52` (stabilized by step 3k)
+     to keep the centered spatial energy large relative to the DC floor.
+  3. **`s7-center` proved zero-mean energy works without a side channel and gave the sparsest code** (`kept128 = 0.880`,
+     `top10 = 0.854`, compact `e_std = 0.811`, `c128/c256 = 11.14 / 6.08`), but paid `lossless = 0.47` (1.8× `anchor`)
+     and wider/bouncier footprints (`span` up to `35.7`, `max_up_jump = +0.622`) to recover global brightness through
+     local 1-D convs.
+
+### `s7-anchor-65k` Continuation (pre-registered 2026-12-05)
+
+- **Setup (`study_name = "s7-anchor-65k"`):** Resume `s7-anchor-s2987` from step `15,000 → 65,000` (+50k steps, ~5.2h
+  on fresh RTX PRO 6000, `budget_minutes = 340`, constant LR `1.68e-4`, `energy_mean = "image"`).
+- **Hypothesis (H20):** Without S6's `20k–50k` global DC oscillation (`e_mean ∈ [-0.60, +0.57]`), `s7-anchor-s2987`
+  maintains its calm trajectory (`e_mean = -0.0305` constant, `0%` clipping, tight `span ~10–14`), stays well below
+  S6's erratic curve through `20k–50k`, and breaks below S6's 50k all-time best (`4.174e-3` raw-equiv, targeting
+  `< 4.0e-3` by 65k). Watch `energy_std` (confirm it stays bounded around `~1.5` rather than drifting upward).
+
 ## Planned (not pre-registered yet)
 
 - **S3: encoder steps × exploration.** A 2 × 2 design: encoder 4 / 8 steps (renderer 4) × no exploration / the
