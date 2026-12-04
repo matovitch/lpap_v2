@@ -1044,6 +1044,37 @@ Same optimizer and recipe as `s5-combo-s2987` (constant-LR AdamW `1.68e-4`, `dec
   seen in S6 and settles fine pairs (`c512_k32`, `lossless`) further, matching or beating `4.904e-3` raw-equiv MSE at
   15k with dramatically lower validation variance (making it the clean base for a longer run and factor ablations).
 
+### `s6-norm-normal-rc2-sf-s2987` 15k Results (2026-12-04, molab RTX PRO 6000, commit `87d12c8`)
+
+**Verdict: H18 rejected.** Schedule-Free delivered a completely monotonic `10k–15k` validation tail (`max_up_jump =
+-0.003` vs AdamW `+0.548`), but suffered a sharp post-warmup overshoot (`steps 500 → 1,500`) and stayed pegged against
+`max_grad_norm = 1.0` on **94.3% of all steps** (`91.5%` at `≥5k`, vs `0.7%` in S6 AdamW), finishing at **`6.448e-3`**
+raw-equiv MSE (**+31.5% worse** than S6 AdamW `4.904e-3`, and behind S5 `5.441e-3` and S4 `5.505e-3`).
+
+**Validation trajectory (`valA` raw `[0, 1]` MSE ×1e-3 via `× 0.0634692`, seed `2987`):**
+
+| Step | `s6-sf` (raw eq) | `s6-adamw` (raw eq) | SF vs AdamW | `s6-sf` (`c128 / c256 / c512 / ll`) | `SF R_c L2` | `SF sMass` | `SF gn` | `Ad gn` |
+|---:|---:|---:|---:|---|---:|---:|---:|---:|
+| 500 | **12.875** | 14.162 | −9.1% | `27.86 / 16.94 / 6.17 / 0.53` | 0.1565 | 0.69 | 1.55 | 1.32 |
+| 1,000 | 13.180 | 11.836 | +11.4% | `29.28 / 16.56 / 5.91 / 0.97` | 0.1199 | 2.32 | **4.35** | 1.06 |
+| 1,500 | 14.054 | 9.118 | +54.1% | `lossless = 3.38` (6.4× spike) | — | — | **2.81** | 1.12 |
+| 2,000 | 12.209 | 7.711 | +58.3% | `25.68 / 14.22 / 6.11 / 2.83` | 0.0856 | 0.06 | 2.18 | 0.82 |
+| 4,000 | 9.137 | 6.229 | +46.7% | `20.18 / 10.69 / 4.34 / 1.35` | 0.0832 | 0.11 | 1.36 | 0.72 |
+| 7,500 | 7.509 | 5.561 | +35.0% | `16.81 / 8.91 / 3.39 / 0.92` | 0.0761 | 0.26 | 1.24 | 0.52 |
+| 10,000 | 6.970 | 5.279 | +32.0% | `15.79 / 8.22 / 3.06 / 0.80` | 0.0747 | 0.58 | 1.04 | 0.30 |
+| **15,000 (best)** | **6.448** (`0.1016` norm) | **4.904** | **+31.5%** | **`14.69 / 7.66 / 2.79 / 0.65`** | **0.0704** | **2.74** | **1.23** | **0.38** |
+
+- **Root cause:** (1) `AdamWScheduleFree` (PyPI `1.4`, `inner_momentum=0`) has no inner first-moment EMA on the step
+  direction; under the $15.76\times$ larger normalized `image_l2` gradients, full-LR steps right after warmup broke
+  encoder–renderer invertibility (`lossless` `0.53 → 3.38`, `grad_norm = 4.35`); (2) encoder gradients stayed saturated
+  (`grad_image_l2_encoder = 0.974` vs `renderer = 0.063, restorers = 0.063` at 15k; AdamW was balanced at
+  `0.320 / 0.318 / 0.202`), so global `clip_grad_norm_(1.0)` choked renderer/restorer progress on `91.5%` of steps
+  `≥5k`; (3) uniform `r = 0.0` averaging dragged the early excursion forward, leaving energies stuck close to Stage 1
+  (`stage1_corr = 0.502` vs `0.362`, `gather_area = 16.1` vs `25.5`, `usage_kl = 0.161` vs `0.288`, `restorer_energy_l2
+  = 0.0704` vs `0.0401`, `kept_share_c128 = 81.5%` vs `85.6%`).
+- **Decision:** Keep AdamW for S6; prefer **AdamW + WSD / cosine cooldown** (rather than Schedule-Free) when we want
+  late-stage smoothing on long runs.
+
 ## Planned (not pre-registered yet)
 
 - **S3: encoder steps × exploration.** A 2 × 2 design: encoder 4 / 8 steps (renderer 4) × no exploration / the
