@@ -125,26 +125,73 @@ def _(mo):
     import time as _time
 
     def progress_view(title):
-        """Progress callback for ``runtime.run``: redraws the cell output at most every 5 s."""
-        last = {"time": 0.0, "train": {}, "validation": {}, "gallery": None}
+        """Progress callback for ``runtime.run``: loss curve + best gallery, redrawn at most every 5 s."""
+        from lpap.runtime.log import read_series
+        from lpap.runtime.plot import loss_curve_svg
+
+        last = {
+            "time": 0.0,
+            "train": {},
+            "validation": {},
+            "gallery": None,
+            "gallery_mtime": 0.0,
+            "gallery_bytes": None,
+        }
 
         def update(event):
             last.update({key: value for key, value in event.items() if key in ("train", "validation", "gallery")})
             now = _time.monotonic()
-            if now - last["time"] < 5.0 and event["step"] != event["target"]:
+            force = "validation" in event or event["step"] == event["target"]
+            if not force and now - last["time"] < 5.0:
                 return
             last["time"] = now
+            metric = event.get("best_metric", "loss")
+            best = event["best"]
+            best_step = event.get("best_step")
+            best_note = f"{best:.5g} @ {best_step:,}" if best_step is not None else f"{best:.5g}"
+            views = [
+                mo.md(f"**{title}**: step {event['step']:,} / {event['target']:,} — best `{metric}` = {best_note}")
+            ]
+            log_path = event.get("log")
+            if log_path is not None and log_path.is_file():
+                train_series = read_series(log_path, "train", metric)
+                val_series = read_series(log_path, "validation", metric)
+                views.append(
+                    mo.Html(
+                        loss_curve_svg(
+                            train_series,
+                            val_series,
+                            metric=metric,
+                            best_step=best_step,
+                            best_value=best,
+                        )
+                    )
+                )
+            gallery = last["gallery"]
+            if gallery is not None and gallery.is_file():
+                mtime = gallery.stat().st_mtime
+                if mtime != last["gallery_mtime"]:
+                    last["gallery_bytes"] = gallery.read_bytes()
+                    last["gallery_mtime"] = mtime
+                if last["gallery_bytes"] is not None:
+                    caption = (
+                        f"_Best gallery (step {best_step:,}, `{metric}` = {best:.5g})_"
+                        if best_step is not None
+                        else "_Best gallery_"
+                    )
+                    views.append(mo.md(caption))
+                    views.append(mo.image(last["gallery_bytes"]))
             rows = [
                 f"| {split} | {name} | {value:.5g} |"
                 for split in ("train", "validation")
                 for name, value in last[split].items()
             ]
-            views = [
-                mo.md(f"**{title}**: step {event['step']} / {event['target']}, best {event['best']:.5g}"),
-                mo.md("| split | metric | value |\n| --- | --- | --- |\n" + "\n".join(rows)),
-            ]
-            if last["gallery"] is not None:
-                views.append(mo.image(last["gallery"].read_bytes()))
+            if rows:
+                views.append(
+                    mo.accordion(
+                        {"Latest metrics": mo.md("| split | metric | value |\n| --- | --- | --- |\n" + "\n".join(rows))}
+                    )
+                )
             mo.output.replace(mo.vstack(views))
 
         return update

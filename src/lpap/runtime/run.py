@@ -98,8 +98,25 @@ def run(
         checkpoint.set_rng_state(state["rng"])
         step, best = state["step"], state["best"]
         store.fetch(run, LOG)
+        store.fetch(run, GALLERY)
     log = MetricLog(store.local(run, LOG), start_step=step, config=config)
+    val_history = log.series("validation", task.best_metric)
+    best_step: int | None = min(val_history, key=lambda pair: pair[1])[0] if val_history else None
     status = _Status(store.root / STATUS, run=run, target=run_config.target)
+    gallery_path = store.local(run, GALLERY)
+    log_path = store.local(run, LOG)
+
+    def make_event(**extra: Any) -> dict[str, Any]:
+        return {
+            "step": step,
+            "target": run_config.steps,
+            "best": best,
+            "best_step": best_step,
+            "best_metric": task.best_metric,
+            "log": log_path,
+            "gallery": gallery_path if gallery_path.is_file() else None,
+            **extra,
+        }
 
     def save_last() -> None:
         payload = {
@@ -142,20 +159,19 @@ def run(
                 log.write(step, "train", train_metrics)
                 status.write("running", step, train_metrics)
                 if progress:
-                    progress({"step": step, "target": run_config.steps, "train": train_metrics, "best": best})
+                    progress(make_event(train=train_metrics))
             if step % run_config.validate_every == 0 or step == run_config.target:
                 validation = dict(task.validate())
                 log.write(step, "validation", validation)
                 if validation[task.best_metric] < best:
                     best = validation[task.best_metric]
+                    best_step = step
                     save_best(best)
+                    if gallery is not None:
+                        gallery(gallery_path)
                     best_dirty = True
-                event = {"step": step, "target": run_config.steps, "validation": validation, "best": best}
-                if gallery is not None:
-                    gallery(store.local(run, GALLERY))
-                    event["gallery"] = store.local(run, GALLERY)
                 if progress:
-                    progress(event)
+                    progress(make_event(validation=validation))
             if step % run_config.checkpoint_every == 0:
                 save_last()
             if step % run_config.upload_every == 0:
@@ -178,7 +194,7 @@ def run(
 
 
 def _upload(store: ArtifactStore, run: str, step: int, best_dirty: bool) -> None:
-    files = [LAST, LOG, GALLERY] + ([BEST] if best_dirty else [])
+    files = [LAST, LOG] + ([BEST, GALLERY] if best_dirty else [])
     store.push(run, files, f"{run}: step {step}")
 
 
