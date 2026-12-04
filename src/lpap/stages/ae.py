@@ -18,7 +18,7 @@ from torch import nn
 
 from lpap.codec import decoded_energy, decoder_through, frontend, surrogate_through
 from lpap.data import ImageSet
-from lpap.flow import integrate
+from lpap.flow import FlowField, integrate
 from lpap.gallery import energy_tiles, grid, image_tiles, write_png
 from lpap.geometry import PairGeometry
 from lpap.losses import (
@@ -38,10 +38,10 @@ from lpap.runtime.hub import ArtifactStore
 from lpap.runtime.run import BEST, ProgressFn, RunConfig, RunResult, run
 from lpap.stages import decoder as decoder_stage
 from lpap.stages import surrogate as surrogate_stage
-from lpap.stages.flow import learning_rate, load_field, top_share
+from lpap.stages.flow import learning_rate, load_field, top_share, variant_tag
 
 RUN = "ae"
-GROUPS = ("encoder", "renderer", "surrogates", "decoders")
+GROUPS = ("encoder", "renderer", "surrogates", "decoders", "restorers")
 OPTIMIZERS = ("adamw", "schedulefree")
 FOOTPRINT_SITES = 16  # energy coordinates probed per image for the gathering footprint
 
@@ -100,8 +100,10 @@ class AEStageConfig:
     bf16: bool
     integration_steps: int
     encoder_steps: int | None  # None: ``integration_steps``; the renderer always uses ``integration_steps``
+    restorer_steps: int | None  # None or 0: disabled; > 0: per-pair FlowField frontend before renderer
     surrogate_weight: float
     probe_weight: float
+    restorer_energy_weight: float
     ce_weight_power: float
     signed_mass_weight: float
     signed_mass_tau: float
@@ -136,18 +138,29 @@ class AETask:
         store: ArtifactStore,
     ) -> None:
         self.config = config
+        if config.restorer_steps is not None and config.restorer_steps < 0:
+            raise ValueError(f"restorer_steps must be non-negative, got {config.restorer_steps}")
+        if config.restorer_energy_weight < 0:
+            raise ValueError(f"restorer_energy_weight must be non-negative, got {config.restorer_energy_weight}")
+        self.restorer_steps = config.restorer_steps or 0
         self.geometries = geometries
         self.lossy = [name for name, geometry in geometries.items() if not geometry.is_lossless]
-        self.images = images
-        self.device = images.device
+        self.images = images.with_normalization(model.normalize)
+        self.device = self.images.device
         torch.manual_seed(config.seed)
         self.encoder = load_field(model, store, self.device)
         self.renderer = load_field(model, store, self.device)
         self.surrogates = nn.ModuleDict()
         self.decoders = nn.ModuleDict()
+        self.restorers = nn.ModuleDict()
+        flow_tag = variant_tag(model)
         for name in self.lossy:
             geometry = geometries[name]
-            check_pair(store, surrogate_stage.run_name(name, ce_weight_power=config.ce_weight_power), geometry)
+            check_pair(
+                store,
+                surrogate_stage.run_name(name, ce_weight_power=config.ce_weight_power, flow_tag=flow_tag),
+                geometry,
+            )
             check_pair(
                 store,
                 decoder_stage.run_name(
@@ -155,6 +168,7 @@ class AETask:
                     rms_eps=model.decoder.rms_eps,
                     position=model.decoder.position,
                     ce_weight_power=config.ce_weight_power,
+                    flow_tag=flow_tag,
                 ),
                 geometry,
             )
@@ -164,19 +178,24 @@ class AETask:
             self.decoders[name] = decoder_stage.load_decoder(
                 model, geometry, store, self.device, ce_weight_power=config.ce_weight_power
             )
-        self.modules = nn.ModuleDict(
-            {
-                "encoder": self.encoder,
-                "renderer": self.renderer,
-                "surrogates": self.surrogates,
-                "decoders": self.decoders,
-            }
-        )
+            if self.restorer_steps > 0:
+                # Fresh FlowField is zero-initialized on output, so R_c starts as exact identity on decoded energy.
+                self.restorers[name] = FlowField(model.flow).to(self.device)
+        modules: dict[str, nn.Module] = {
+            "encoder": self.encoder,
+            "renderer": self.renderer,
+            "surrogates": self.surrogates,
+            "decoders": self.decoders,
+        }
+        if self.restorer_steps > 0:
+            modules["restorers"] = self.restorers
+        self.modules = nn.ModuleDict(modules)
         compiled = torch.compile if config.compile else (lambda module: module)
         self.run_encoder = compiled(self.encoder)
         self.run_renderer = compiled(self.renderer)
         self.run_surrogates = {name: compiled(module) for name, module in self.surrogates.items()}
         self.run_decoders = {name: compiled(module) for name, module in self.decoders.items()}
+        self.run_restorers = {name: compiled(module) for name, module in self.restorers.items()}
         if config.optimizer not in OPTIMIZERS:
             raise ValueError(f"unknown optimizer {config.optimizer!r}; expected one of {OPTIMIZERS}")
         if config.optimizer == "schedulefree":
@@ -191,7 +210,9 @@ class AETask:
             self.optimizer = torch.optim.AdamW(self.modules.parameters(), lr=config.learning_rate)
         self.generator = torch.Generator().manual_seed(config.seed)
         self.step = 0
-        self.validation_images = images.validation_batches(config.validation_batch_size, config.validation_batch_count)
+        self.validation_images = self.images.validation_batches(
+            config.validation_batch_size, config.validation_batch_count
+        )
         self.stage1_energies, self.stage1_footprint = self._stage1_reference(model, store)
 
     def _set_train_mode(self) -> None:
@@ -229,6 +250,16 @@ class AETask:
     def _encode(self, image: torch.Tensor) -> torch.Tensor:
         steps = self.config.encoder_steps or self.config.integration_steps
         return integrate(self.run_encoder, image, t0=-1.0, t1=0.0, steps=steps, bf16=self.config.bf16).squeeze(1)
+
+    def _restore(self, name: str, decoded: torch.Tensor) -> torch.Tensor:
+        return integrate(
+            self.run_restorers[name],
+            decoded.unsqueeze(1),
+            t0=0.0,
+            t1=1.0,
+            steps=self.restorer_steps,
+            bf16=self.config.bf16,
+        ).squeeze(1)
 
     def _render(self, decoded: list[torch.Tensor]) -> list[torch.Tensor]:
         """One renderer call for all pairs (batch ``pairs · B``)."""
@@ -301,6 +332,15 @@ class AETask:
                 decoded.append(energy)
                 continue
             pair_decoded, terms, pair_side = self._lossy(name, energy, train=train)
+            if self.restorer_steps > 0:
+                restored = self._restore(name, pair_decoded)
+                if train and config.restorer_energy_weight > 0:
+                    # Detach both inputs and target so auxiliary energy L2 trains R_c only (no encoder scale drift).
+                    energy_pred = self._restore(name, pair_decoded.detach())
+                else:
+                    energy_pred = restored.detach()
+                terms["restorer_energy_l2"] = (energy_pred.float() - energy.detach().float()).square().mean()
+                pair_decoded = restored
             decoded.append(pair_decoded)
             pair_sides.append(pair_side)
             metrics.update({f"{key}_{name}": value for key, value in terms.items()})
@@ -318,6 +358,12 @@ class AETask:
             for key, weight in (("surrogate_ce", config.surrogate_weight), ("probe_ce", config.probe_weight)):
                 metrics[key] = torch.stack([metrics[f"{key}_{name}"] for name in self.lossy]).mean()
                 loss = loss + weight * metrics[key]
+            if self.restorer_steps > 0:
+                metrics["restorer_energy_l2"] = torch.stack(
+                    [metrics[f"restorer_energy_l2_{name}"] for name in self.lossy]
+                ).mean()
+                if config.restorer_energy_weight > 0:
+                    loss = loss + config.restorer_energy_weight * metrics["restorer_energy_l2"]
         metrics["loss"] = loss
         side = {key: torch.stack([pair[key] for pair in pair_sides]).mean() for key in (pair_sides or [{}])[0]}
         side["usage_kl"] = usage_kl(energy)
@@ -394,27 +440,31 @@ class AETask:
         backwards donate their buffers and cannot be replayed (``retain_graph``).
         """
         self._set_eval_mode()
-        compiled = self.run_encoder, self.run_renderer, self.run_surrogates, self.run_decoders
+        compiled = self.run_encoder, self.run_renderer, self.run_surrogates, self.run_decoders, self.run_restorers
         self.run_encoder, self.run_renderer = self.encoder, self.renderer
         self.run_surrogates, self.run_decoders = dict(self.surrogates.items()), dict(self.decoders.items())
+        self.run_restorers = dict(self.restorers.items())
         try:
             return self._gradient_norms(image)
         finally:
-            self.run_encoder, self.run_renderer, self.run_surrogates, self.run_decoders = compiled
+            self.run_encoder, self.run_renderer, self.run_surrogates, self.run_decoders, self.run_restorers = compiled
 
     def _gradient_norms(self, image: torch.Tensor) -> dict[str, float]:
         with torch.enable_grad():
             _, metrics, _, side = self._forward(image, train=True)
             terms = {
-                key: metrics[key] for key in ("image_l2", "signed_mass", "surrogate_ce", "probe_ce") if key in metrics
+                key: metrics[key]
+                for key in ("image_l2", "signed_mass", "surrogate_ce", "probe_ce", "restorer_energy_l2")
+                if key in metrics and metrics[key].requires_grad
             }
             terms.update(side)
-            params = {group: [p for p in self.modules[group].parameters() if p.requires_grad] for group in GROUPS}
-            flat = [p for group in GROUPS for p in params[group]]
+            groups = tuple(group for group in GROUPS if group in self.modules)
+            params = {group: [p for p in self.modules[group].parameters() if p.requires_grad] for group in groups}
+            flat = [p for group in groups for p in params[group]]
             norms: dict[str, float] = {}
             for term_name, term in terms.items():
                 grads = iter(torch.autograd.grad(term, flat, retain_graph=True, allow_unused=True))
-                for group in GROUPS:
+                for group in groups:
                     found = [g.norm() for g in (next(grads) for _ in params[group]) if g is not None]
                     # Zero, not just None: slices of a shared call give exact-zero gradients.
                     norm = float(torch.linalg.vector_norm(torch.stack(found))) if found else 0.0
@@ -428,7 +478,13 @@ class AETask:
         self._set_eval_mode()
         image = self.validation_images[0][: self.config.gallery_count]
         energy, _, renders, _ = self._forward(image, train=False)
-        return write_png(path, grid([image_tiles(image), energy_tiles(energy), *map(image_tiles, renders)]))
+        mean, std = self.images.mean, self.images.std
+        rows = [
+            image_tiles(image, mean=mean, std=std),
+            energy_tiles(energy),
+            *(image_tiles(render, mean=mean, std=std) for render in renders),
+        ]
+        return write_png(path, grid(rows))
 
     def state_dict(self) -> dict[str, Any]:
         # Schedule-Free checkpoints must save the eval (averaged x) iterate and train_mode=False.
@@ -463,5 +519,10 @@ def train(
 ) -> RunResult:
     """Train every pair jointly into run ``name``; teachers and flow come from stages 1, 3 and 4."""
     task = AETask(model, config, geometries, images, store)
-    resolved = {"model": to_dict(model), "stage": to_dict(config), "pairs": list(geometries)}
+    resolved = {
+        "model": to_dict(model),
+        "stage": to_dict(config),
+        "pairs": list(geometries),
+        "input_stats": task.images.stats_dict(),
+    }
     return run(task, run=name, config=resolved, run_config=config.run, store=store, progress=progress)

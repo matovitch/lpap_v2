@@ -17,6 +17,10 @@ def test_round_trip_through_dict():
 
 def test_overrides():
     assert load_model({"flow.width": 64}).flow.width == 64
+    norm_model = load_model({"normalize": True, "prior.kind": "normal", "prior.sigma": 1.0})
+    assert norm_model.normalize is True and norm_model.prior.kind == "normal"
+    with pytest.raises(ConfigError, match="prior.kind"):
+        load_model({"prior.kind": "invalid"})
     with pytest.raises(ConfigError):
         load_model({"flow.typo": 1})
 

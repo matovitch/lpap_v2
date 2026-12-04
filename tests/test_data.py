@@ -1,6 +1,16 @@
+import pytest
 import torch
 
-from lpap.data import hilbert_flatten, hilbert_order, hilbert_unflatten, load_images, split_indices, to_model_input
+from lpap.data import (
+    ImageSet,
+    hilbert_flatten,
+    hilbert_order,
+    hilbert_unflatten,
+    load_images,
+    split_indices,
+    to_model_input,
+)
+from lpap.gallery import image_tiles
 
 
 def test_hilbert_order_is_a_continuous_curve():
@@ -36,3 +46,30 @@ def test_load_images_round_trip(tmp_path):
     path = tmp_path / "images.pt"
     torch.save({"images": images}, path)
     assert torch.equal(load_images(path), images)
+
+
+def test_image_set_train_split_normalization_and_gallery_round_trip():
+    raw = torch.randint(20, 220, (40, 1, 32, 32), dtype=torch.uint8)
+    base = ImageSet(raw, "cpu")
+    assert not base.normalize and base.stats_dict() == {"mean": 0.0, "std": 1.0}
+
+    norm = base.with_normalization(True)
+    assert norm.images is base.images  # zero-copy view
+    train_values = norm.batch(norm.train)
+    assert abs(float(train_values.mean())) < 1e-5
+    assert abs(float(train_values.std(unbiased=False)) - 1.0) < 1e-5
+
+    # Denormalize and image_tiles recover the exact [0, 1] pixels.
+    sample_idx = norm.validation[:2]
+    assert torch.allclose(norm.denormalize(norm.batch(sample_idx)), base.batch(sample_idx), atol=1e-5)
+    tiles_norm = image_tiles(norm.batch(sample_idx), mean=norm.mean, std=norm.std)
+    tiles_raw = image_tiles(base.batch(sample_idx))
+    assert torch.allclose(tiles_norm, tiles_raw, atol=1e-5)
+
+    # Disabling returns back to raw [0, 1].
+    unnorm = norm.with_normalization(False)
+    assert torch.equal(unnorm.batch(sample_idx), base.batch(sample_idx))
+
+    # Constant training images reject normalization cleanly.
+    with pytest.raises(ValueError, match="zero variance"):
+        ImageSet(torch.full((20, 1, 32, 32), 128, dtype=torch.uint8), "cpu", normalize=True)

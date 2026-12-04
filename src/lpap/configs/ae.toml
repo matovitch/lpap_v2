@@ -10,8 +10,10 @@ compile = true
 bf16 = true                  # autocast for flow calls, surrogates and decoders; LPAP and losses stay fp32
 integration_steps = 4        # encoder and renderer Euler steps (stage 1 trained count)
 # encoder_steps = 8          # omitted: integration_steps; the renderer keeps integration_steps
+# restorer_steps = 2         # omitted or 0: disabled; > 0: per-pair FlowField frontend before renderer
 surrogate_weight = 0.05      # λ_s
 probe_weight = 0.05          # λ_d
+restorer_energy_weight = 0.0 # auxiliary ‖R_c(sg(decoded)) − sg(energy)‖² on restorers only (0 = monitor only)
 ce_weight_power = 1.0        # |a|^p CE weighting in surrogate_ce, probe_ce, probe_ce_live (1 = |a|, 2 = a^2)
 signed_mass_weight = 0.0     # λ_m: monitor only (FOUNDATION §4.5); v3 used 0.01
 signed_mass_tau = 0.1

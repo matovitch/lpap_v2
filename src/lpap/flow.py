@@ -114,15 +114,23 @@ def render(field: nn.Module, energy: Float[torch.Tensor, "batch n"], steps: int)
     return integrate(field, energy.unsqueeze(1), t0=0.0, t1=1.0, steps=steps)
 
 
+PRIOR_KINDS = ("lognormal", "normal")
+
+
 def sample_prior(
     shape: tuple[int, ...],
     *,
     sigma: float,
-    scale: float,
+    scale: float = 1.0,
+    kind: str = "lognormal",
     generator: torch.Generator | None = None,
     device: torch.device | str = "cpu",
 ) -> torch.Tensor:
-    """Signed log-normal: ``±scale · exp(sigma · Z)``, fair sign."""
-    magnitude = scale * torch.exp(sigma * torch.randn(shape, generator=generator, device=device))
-    sign = torch.randint(0, 2, shape, generator=generator, device=device) * 2 - 1
-    return magnitude * sign
+    """Stage-1 prior: ``"lognormal"`` (``±scale · exp(sigma · Z)``) or ``"normal"`` (``N(0, sigma²)``)."""
+    if kind == "lognormal":
+        magnitude = scale * torch.exp(sigma * torch.randn(shape, generator=generator, device=device))
+        sign = torch.randint(0, 2, shape, generator=generator, device=device) * 2 - 1
+        return magnitude * sign
+    if kind == "normal":
+        return sigma * torch.randn(shape, generator=generator, device=device)
+    raise ValueError(f"unknown prior kind {kind!r}; expected one of {PRIOR_KINDS}")

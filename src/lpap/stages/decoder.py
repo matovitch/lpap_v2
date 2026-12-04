@@ -16,11 +16,20 @@ from lpap.runtime import checkpoint
 from lpap.runtime.config import ModelConfig, to_dict
 from lpap.runtime.hub import ArtifactStore
 from lpap.runtime.run import BEST, ProgressFn, RunConfig, RunResult, run
-from lpap.stages.flow import learning_rate
+from lpap.stages.flow import learning_rate, variant_tag
 
 
-def run_name(pair: str, *, rms_eps: float | None = 1e-6, position: bool = True, ce_weight_power: float = 1.0) -> str:
+def run_name(
+    pair: str,
+    *,
+    rms_eps: float | None = 1e-6,
+    position: bool = True,
+    ce_weight_power: float = 1.0,
+    flow_tag: str = "",
+) -> str:
     tags = []
+    if flow_tag:
+        tags.append(flow_tag)
     if rms_eps is None:
         tags.append("raw")
     if not position:
@@ -136,7 +145,7 @@ def train(
     store: ArtifactStore,
     progress: ProgressFn | None = None,
 ) -> RunResult:
-    """Train the decoder of one lossy pair into run ``decoder[-raw][-nopos][-ce<p>]-<pair>``."""
+    """Train the decoder of one lossy pair into run ``decoder[-<flow_tag>][-raw][-nopos][-ce<p>]-<pair>``."""
     task = DecoderTask(model, config, geometry, bank)
     resolved = {"model": to_dict(model), "stage": to_dict(config), "pair": geometry.name}
     name = run_name(
@@ -144,6 +153,7 @@ def train(
         rms_eps=model.decoder.rms_eps,
         position=model.decoder.position,
         ce_weight_power=config.ce_weight_power,
+        flow_tag=variant_tag(model),
     )
     return run(task, run=name, config=resolved, run_config=config.run, store=store, progress=progress)
 
@@ -162,13 +172,21 @@ def load_decoder(
         rms_eps=model.decoder.rms_eps,
         position=model.decoder.position,
         ce_weight_power=ce_weight_power,
+        flow_tag=variant_tag(model),
     )
     path = store.fetch(name, BEST)
     if path is None:
         raise FileNotFoundError(f"no decoder best checkpoint for {name}; run stage 4 first")
     payload = checkpoint.load(path)
+    saved_model = payload["config"]["model"]
+    saved_normalize = saved_model.get("normalize", False)
+    if saved_normalize != model.normalize:
+        raise ValueError(f"{name} was trained with normalize={saved_normalize}, not {model.normalize}")
+    saved_prior_kind = saved_model.get("prior", {}).get("kind", "lognormal")
+    if saved_prior_kind != model.prior.kind:
+        raise ValueError(f"{name} was trained with prior.kind={saved_prior_kind!r}, not {model.prior.kind!r}")
     # Legacy checkpoints saved before DecoderConfig.position always had position=True.
-    saved = {"position": True, **payload["config"]["model"]["decoder"]}
+    saved = {"position": True, **saved_model["decoder"]}
     expected = to_dict(model.decoder)
     if saved != expected:
         raise ValueError(f"{name} was trained with decoder config {saved}, not {expected}")

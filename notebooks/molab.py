@@ -153,15 +153,30 @@ def _(mo):
 
 
 @app.cell
-def _(mo):
-    mo.md("""
-    ## 1. Flow
+def stage_variant_ui(mo):
+    stage_normalize = mo.ui.checkbox(value=False, label="Normalize images (auto train mean/std)")
+    stage_prior_kind = mo.ui.dropdown(
+        options={"lognormal": "lognormal", "normal": "normal"}, value="lognormal", label="Stage-1 prior"
+    )
+    mo.vstack(
+        [
+            mo.md(
+                "## 1. Flow\n\nBidirectional field on images and prior draws, plus a 4-step round-trip loss. Best checkpoint = lowest validation `objective` (`fm_euler + w · round_trip_l2_4`)."
+            ),
+            stage_normalize,
+            stage_prior_kind,
+        ]
+    )
+    return stage_normalize, stage_prior_kind
 
-    Bidirectional field on images and signed log-normal prior draws, plus a
-    4-step round-trip loss. Best checkpoint = lowest validation
-    `objective` (`fm_euler + w · round_trip_l2_4`).
-    """)
-    return
+
+@app.cell
+def stage_variant(load_model, mo, stage_normalize, stage_prior_kind):
+    from lpap.stages import flow as _flow_stage
+
+    stage_model = load_model({"normalize": stage_normalize.value, "prior.kind": stage_prior_kind.value})
+    mo.md(f"**Active Stage 1–4 run namespace:** `{_flow_stage.run_name(stage_model)}`")
+    return (stage_model,)
 
 
 @app.cell
@@ -177,9 +192,10 @@ def flow_config(load, mo):
 
 
 @app.cell
-def flow_train(flow_button, flow_cfg, flow_stage, image_set, mo, model_config, progress_view, store):
+def flow_train(flow_button, flow_cfg, flow_stage, image_set, mo, progress_view, stage_model, store):
     mo.stop(not flow_button.value, mo.md("_Press **Train flow**. Interrupt the kernel to save and stop._"))
-    flow_result = flow_stage.train(model_config, flow_cfg, image_set, store, progress_view("flow"))
+    _run_name = flow_stage.run_name(stage_model)
+    flow_result = flow_stage.train(stage_model, flow_cfg, image_set, store, progress_view(_run_name))
     flow_result
     return
 
@@ -256,7 +272,7 @@ def bank_config(load, mo):
 
 
 @app.cell
-def bank(bank_button, bank_cfg, bank_stage, image_set, mo, model_config, store):
+def bank(bank_button, bank_cfg, bank_stage, image_set, mo, stage_model, store):
     mo.stop(not bank_button.value, mo.md("_Press **Build energy bank** (a few minutes)._"))
     with mo.status.progress_bar(total=image_set.images.shape[0], title="Encoding images") as _bar:
         _done = [0]
@@ -265,7 +281,7 @@ def bank(bank_button, bank_cfg, bank_stage, image_set, mo, model_config, store):
             _bar.update(increment=done - _done[0])
             _done[0] = done
 
-        energy_bank, bank_stats = bank_stage.build(model_config, bank_cfg, image_set, store, _progress)
+        energy_bank, bank_stats = bank_stage.build(stage_model, bank_cfg, image_set, store, _progress)
     bank_stats
     return (energy_bank,)
 
@@ -300,11 +316,12 @@ def surrogate_config(geometries, load, mo, to_dict):
 @app.cell
 def surrogate_train(
     energy_bank,
+    flow_stage,
     geometries,
     load,
     mo,
-    model_config,
     progress_view,
+    stage_model,
     store,
     surrogate_button,
     surrogate_ce_power,
@@ -313,12 +330,11 @@ def surrogate_train(
 ):
     mo.stop(not surrogate_button.value, mo.md("_Press **Train surrogates**. Interrupt the kernel to save and stop._"))
     _cfg = load(surrogate_stage.SurrogateStageConfig, "surrogate", {"ce_weight_power": surrogate_ce_power.value})
+    _tag = flow_stage.variant_tag(stage_model)
     surrogate_results = {}
     for _pair in surrogate_pairs:
-        _label = surrogate_stage.run_name(_pair, ce_weight_power=_cfg.ce_weight_power)
-        _result = surrogate_stage.train(
-            model_config, _cfg, geometries[_pair], energy_bank, store, progress_view(_label)
-        )
+        _label = surrogate_stage.run_name(_pair, ce_weight_power=_cfg.ce_weight_power, flow_tag=_tag)
+        _result = surrogate_stage.train(stage_model, _cfg, geometries[_pair], energy_bank, store, progress_view(_label))
         surrogate_results[_label] = _result.last_validation
         if _result.reason == "interrupt":
             break
@@ -386,18 +402,25 @@ def decoder_train(
     decoder_rms_norm,
     decoder_stage,
     energy_bank,
+    flow_stage,
     geometries,
     load,
     load_model,
     mo,
     progress_view,
+    stage_model,
     store,
 ):
     mo.stop(not decoder_button.value, mo.md("_Press **Train decoders**. Interrupt the kernel to save and stop._"))
-    _model_overrides = {"decoder.position": decoder_position.value}
+    _model_overrides = {
+        "normalize": stage_model.normalize,
+        "prior.kind": stage_model.prior.kind,
+        "decoder.position": decoder_position.value,
+    }
     if not decoder_rms_norm.value:
         _model_overrides["decoder.rms_eps"] = None
     _model = load_model(_model_overrides)
+    _tag = flow_stage.variant_tag(_model)
     decoder_results = {}
     for _pair in decoder_pairs:
         _config = load(
@@ -414,6 +437,7 @@ def decoder_train(
             rms_eps=_model.decoder.rms_eps,
             position=_model.decoder.position,
             ce_weight_power=_config.ce_weight_power,
+            flow_tag=_tag,
         )
         _result = decoder_stage.train(_model, _config, geometries[_pair], energy_bank, store, progress_view(_label))
         decoder_results[_label] = _result.last_validation
@@ -448,9 +472,9 @@ def ae_config(load, mo, to_dict):
 
 
 @app.cell
-def ae_train(ae_button, ae_cfg, ae_stage, geometries, image_set, mo, model_config, progress_view, store):
+def ae_train(ae_button, ae_cfg, ae_stage, geometries, image_set, mo, progress_view, stage_model, store):
     mo.stop(not ae_button.value, mo.md("_Press **Train autoencoder**. Interrupt the kernel to save and stop._"))
-    ae_result = ae_stage.train(model_config, ae_cfg, geometries, image_set, store, progress_view("autoencoder"))
+    ae_result = ae_stage.train(stage_model, ae_cfg, geometries, image_set, store, progress_view("autoencoder"))
     ae_result
     return (ae_result,)
 
@@ -459,7 +483,7 @@ def ae_train(ae_button, ae_cfg, ae_stage, geometries, image_set, mo, model_confi
 def study_config(mo):
     from lpap import experiments
 
-    study_name = "s5-combo-100k"
+    study_name = "s6-norm-normal-rc2"
     study_arms = experiments.STUDIES[study_name]
     study_shutdown = mo.ui.checkbox(value=False, label="Shut down marimo session when study finishes")
     study_button = mo.ui.run_button(label=f"Run study {study_name}")

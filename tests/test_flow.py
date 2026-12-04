@@ -1,3 +1,4 @@
+import pytest
 import torch
 
 from lpap.flow import FlowConfig, FlowField, encode, integrate, render, sample_prior
@@ -27,3 +28,15 @@ def test_prior_is_signed_log_normal():
     log_magnitude = (draws.abs() / 0.2).log()
     assert abs(float(log_magnitude.mean())) < 0.01
     assert abs(float(log_magnitude.std()) - 1.0) < 0.01
+
+
+def test_prior_normal_and_unknown_kind():
+    generator = torch.Generator().manual_seed(1)
+    draws = sample_prior((200_000,), kind="normal", sigma=1.5, scale=0.2, generator=generator)
+    assert abs(float(draws.mean())) < 0.02
+    assert abs(float(draws.std()) - 1.5) < 0.02
+    # Normal prior has excess kurtosis ~ 0 (unlike heavy-tailed lognormal).
+    kurtosis = float(((draws - draws.mean()) / draws.std()).pow(4).mean()) - 3.0
+    assert abs(kurtosis) < 0.1
+    with pytest.raises(ValueError, match="unknown prior kind"):
+        sample_prior((8,), kind="cauchy", sigma=1.0)

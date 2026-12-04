@@ -1,6 +1,7 @@
 # Model shapes shared by every stage (FOUNDATION §1, §2).
 value_count = 1024
 image_side = 32
+normalize = false    # true: standardize inputs by training-split (mean, std) → zero-mean, unit-RMS
 
 [flow]
 width = 128
@@ -11,6 +12,7 @@ dilations = [1, 2, 4, 8, 16, 32, 64, 128]
 kernel_size = 3
 
 [prior]
+kind = "lognormal"   # "lognormal" (±scale · exp(sigma · Z)) or "normal" (N(0, sigma²))
 sigma = 1.0
 scale = 0.2
 

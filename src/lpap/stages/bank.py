@@ -35,6 +35,7 @@ def build(
     progress: Callable[[int, int], None] | None = None,
 ) -> tuple[EnergyBank, dict[str, float]]:
     """Bank of fp32-integrated energies (stored float16) and summary statistics."""
+    images = images.with_normalization(model.normalize)
     eager = load_field(model, store, images.device).eval()
     field = torch.compile(eager, dynamic=False) if config.compile else eager
     count = images.images.shape[0]

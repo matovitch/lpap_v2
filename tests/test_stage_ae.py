@@ -240,3 +240,193 @@ def test_registered_studies_load_cleanly():
             assert model.decoder.rms_eps is None or model.decoder.rms_eps > 0
             cfg = load(ae.AEStageConfig, "ae", arm.overrides)
             assert cfg.optimizer in ae.OPTIMIZERS
+
+
+def test_per_pair_restorer_identity_routing_and_resume(tmp_path):
+    model = load_model(TINY)
+    geometries = {name: PairGeometry(model.pair(name), model.value_count) for name in ("c512_k32", "lossless")}
+    images = ImageSet(torch.randint(0, 256, (40, 1, 32, 32), dtype=torch.uint8), "cpu")
+    store = ArtifactStore(tmp_path, None)
+    _teachers(model, geometries, images, store)
+    base_overrides = {
+        **FAST,
+        "batch_size": 4,
+        "warmup_steps": 1,
+        "integration_steps": 2,
+        "validation_batch_size": 4,
+        "validation_batch_count": 1,
+        "gallery_count": 2,
+        "run.steps": 2,
+        "run.log_every": 1,
+        "run.validate_every": 2,
+        "run.checkpoint_every": 2,
+    }
+
+    with pytest.raises(ValueError, match="restorer_steps"):
+        ae.AETask(
+            model, load(ae.AEStageConfig, "ae", {**base_overrides, "restorer_steps": -1}), geometries, images, store
+        )
+
+    # restorer_steps=0 behaves identically to disabled (no restorer module registered).
+    disabled = ae.AETask(
+        model, load(ae.AEStageConfig, "ae", {**base_overrides, "restorer_steps": 0}), geometries, images, store
+    )
+    assert "restorers" not in disabled.modules
+
+    # Fresh FlowField restorer is zero-initialized on output, so step-0 renders match disabled exactly.
+    cfg = load(ae.AEStageConfig, "ae", {**base_overrides, "restorer_steps": 2})
+    task = ae.AETask(model, cfg, geometries, images, store)
+    assert set(task.restorers) == {"c512_k32"}
+    assert "lossless" not in task.restorers
+    batch = images.sample_train(4, torch.Generator().manual_seed(0))
+    _, base_metrics, base_renders, _ = disabled._forward(batch, train=False)
+    _, metrics, renders, _ = task._forward(batch, train=False)
+    for base_render, render in zip(base_renders, renders, strict=True):
+        assert torch.allclose(base_render, render, atol=1e-6)
+    assert "restorer_energy_l2" in metrics and "restorer_energy_l2_c512_k32" in metrics
+    assert not metrics["restorer_energy_l2"].requires_grad
+
+    # Lossless bypasses restorers completely (shared _render cat/chunk yields exact-zero grads on other slices).
+    task.optimizer.zero_grad(set_to_none=True)
+    _, train_metrics, _, _ = task._forward(batch, train=True)
+    train_metrics["image_l2_lossless"].backward()
+    assert all(p.grad is None or p.grad.abs().sum() == 0 for p in task.restorers.parameters())
+
+    # Gradient routing with restorer_energy_weight=0 (pure end-to-end image_l2).
+    norms = task.gradient_norms(batch)
+    reached = {
+        term: {key.rsplit("_", 1)[1] for key in norms if key.rsplit("_", 1)[0] == f"grad_{term}"}
+        for term in (
+            "image_l2",
+            "surrogate_ce",
+            "probe_ce",
+            "signed_mass",
+            "residual_share",
+            "usage_kl",
+            "probe_ce_live",
+        )
+    }
+    assert reached == {
+        "image_l2": {"encoder", "renderer", "restorers"},
+        "surrogate_ce": {"surrogates"},
+        "probe_ce": {"decoders"},
+        "signed_mass": {"encoder"},
+        "residual_share": {"encoder"},
+        "usage_kl": {"encoder"},
+        "probe_ce_live": {"encoder"},
+    }
+    assert all(not key.startswith("grad_restorer_energy_l2_") for key in norms)
+
+    # Auxiliary energy L2 reaches restorers only when restorer_energy_weight > 0.
+    aux_cfg = load(ae.AEStageConfig, "ae", {**base_overrides, "restorer_steps": 2, "restorer_energy_weight": 0.1})
+    aux_task = ae.AETask(model, aux_cfg, geometries, images, store)
+    aux_norms = aux_task.gradient_norms(batch)
+    aux_reached = {key.rsplit("_", 1)[1] for key in aux_norms if key.rsplit("_", 1)[0] == "grad_restorer_energy_l2"}
+    assert aux_reached == {"restorers"}
+
+    # Full train + checkpoint reload round-trip.
+    result = ae.train(model, cfg, geometries, images, store, name="ae-restorer")
+    assert (result.step, result.reason) == (2, "target")
+    assert "restorer_energy_l2" in result.last_validation
+    resumed = ae.AETask(model, cfg, geometries, images, store)
+    resumed.load_state_dict(ae.checkpoint.load(tmp_path / "runs" / "ae-restorer" / "last.pt")["task"])
+    assert resumed.step == 2
+
+
+def test_normalized_normal_prior_pipeline_names_and_ae(tmp_path):
+    from lpap.stages import bank
+
+    model = load_model(
+        {
+            **TINY,
+            "normalize": True,
+            "prior.kind": "normal",
+            "decoder.rms_eps": None,
+            "decoder.position": False,
+        }
+    )
+    geometries = {name: PairGeometry(model.pair(name), model.value_count) for name in ("c512_k32", "lossless")}
+    images = ImageSet(torch.randint(40, 200, (40, 1, 32, 32), dtype=torch.uint8), "cpu")
+    store = ArtifactStore(tmp_path, None)
+
+    flow.train(
+        model,
+        load(
+            flow.FlowStageConfig,
+            "flow",
+            {
+                **FAST,
+                "batch_size": 4,
+                "warmup_steps": 1,
+                "round_trip_batch": 2,
+                "validation_batch_size": 4,
+                "validation_batch_count": 1,
+                "gallery_count": 2,
+                "round_trip_steps": [2],
+                "round_trip_train_steps": 2,
+                "gallery_sample_steps": [2],
+                "run.steps": 1,
+                "run.log_every": 1,
+                "run.validate_every": 1,
+                "run.checkpoint_every": 1,
+            },
+        ),
+        images,
+        store,
+    )
+    assert (tmp_path / "runs" / "flow-norm-normal" / "best.pt").exists()
+
+    energies, _ = bank.build(
+        model,
+        load(bank.BankStageConfig, "bank", {"steps": 2, "batch_size": 8, "compile": False, "check_count": 4}),
+        images,
+        store,
+    )
+    common = {
+        **FAST,
+        "batch_size": 4,
+        "warmup_steps": 1,
+        "ce_weight_power": 2.0,
+        "validation_batch_size": 4,
+        "validation_batch_count": 1,
+        "run.steps": 1,
+        "run.log_every": 1,
+        "run.validate_every": 1,
+        "run.checkpoint_every": 1,
+    }
+    surrogate.train(
+        model, load(surrogate.SurrogateStageConfig, "surrogate", common), geometries["c512_k32"], energies, store
+    )
+    decoder.train(model, load(decoder.DecoderStageConfig, "decoder", common), geometries["c512_k32"], energies, store)
+    assert (tmp_path / "runs" / "surrogate-norm-normal-ce2-c512_k32" / "best.pt").exists()
+    assert (tmp_path / "runs" / "decoder-norm-normal-raw-nopos-ce2-c512_k32" / "best.pt").exists()
+
+    ae_cfg = load(
+        ae.AEStageConfig,
+        "ae",
+        {
+            **FAST,
+            "optimizer": "adamw",
+            "min_lr_ratio": 1.0,
+            "ce_weight_power": 2.0,
+            "restorer_steps": 2,
+            "batch_size": 4,
+            "warmup_steps": 1,
+            "integration_steps": 2,
+            "validation_batch_size": 4,
+            "validation_batch_count": 1,
+            "gallery_count": 2,
+            "run.steps": 2,
+            "run.log_every": 1,
+            "run.validate_every": 2,
+            "run.checkpoint_every": 2,
+        },
+    )
+    result = ae.train(model, ae_cfg, geometries, images, store, name="s6-smoke")
+    assert (result.step, result.reason) == (2, "target")
+    assert (tmp_path / "runs" / "s6-smoke" / "gallery.png").read_bytes().startswith(b"\x89PNG")
+    saved = ae.checkpoint.load(tmp_path / "runs" / "s6-smoke" / "best.pt")
+    assert saved["config"]["model"]["normalize"] is True
+    assert saved["config"]["model"]["prior"]["kind"] == "normal"
+    assert saved["config"]["stage"]["restorer_steps"] == 2
+    assert saved["config"]["input_stats"]["std"] == pytest.approx(images.train_stats()[1])

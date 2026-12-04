@@ -19,14 +19,17 @@ from lpap.runtime import checkpoint
 from lpap.runtime.config import ModelConfig, to_dict
 from lpap.runtime.hub import ArtifactStore
 from lpap.runtime.run import BEST, ProgressFn, RunConfig, RunResult, run
-from lpap.stages.flow import learning_rate
+from lpap.stages.flow import learning_rate, variant_tag
 from lpap.surrogate import Surrogate
 
 
-def run_name(pair: str, *, ce_weight_power: float = 1.0) -> str:
-    if ce_weight_power == 1.0:
-        return f"surrogate-{pair}"
-    return f"surrogate-ce{power_tag(ce_weight_power)}-{pair}"
+def run_name(pair: str, *, ce_weight_power: float = 1.0, flow_tag: str = "") -> str:
+    tags = []
+    if flow_tag:
+        tags.append(flow_tag)
+    if ce_weight_power != 1.0:
+        tags.append(f"ce{power_tag(ce_weight_power)}")
+    return f"surrogate-{'-'.join(tags)}-{pair}" if tags else f"surrogate-{pair}"
 
 
 @dataclass(frozen=True)
@@ -132,10 +135,10 @@ def train(
     store: ArtifactStore,
     progress: ProgressFn | None = None,
 ) -> RunResult:
-    """Train the surrogate of one lossy pair into run ``surrogate[-ce<p>]-<pair>``."""
+    """Train the surrogate of one lossy pair into run ``surrogate[-<flow_tag>][-ce<p>]-<pair>``."""
     task = SurrogateTask(model, config, geometry, bank)
     resolved = {"model": to_dict(model), "stage": to_dict(config), "pair": geometry.name}
-    name = run_name(geometry.name, ce_weight_power=config.ce_weight_power)
+    name = run_name(geometry.name, ce_weight_power=config.ce_weight_power, flow_tag=variant_tag(model))
     return run(task, run=name, config=resolved, run_config=config.run, store=store, progress=progress)
 
 
@@ -148,11 +151,18 @@ def load_surrogate(
     ce_weight_power: float = 1.0,
 ) -> Surrogate:
     """Best surrogate of one pair, for stage 5."""
-    name = run_name(geometry.name, ce_weight_power=ce_weight_power)
+    name = run_name(geometry.name, ce_weight_power=ce_weight_power, flow_tag=variant_tag(model))
     path = store.fetch(name, BEST)
     if path is None:
         raise FileNotFoundError(f"no surrogate best checkpoint for {name}; run stage 3 first")
     payload = checkpoint.load(path)
+    saved_model = payload["config"]["model"]
+    saved_normalize = saved_model.get("normalize", False)
+    if saved_normalize != model.normalize:
+        raise ValueError(f"{name} was trained with normalize={saved_normalize}, not {model.normalize}")
+    saved_prior_kind = saved_model.get("prior", {}).get("kind", "lognormal")
+    if saved_prior_kind != model.prior.kind:
+        raise ValueError(f"{name} was trained with prior.kind={saved_prior_kind!r}, not {model.prior.kind!r}")
     saved_power = payload["config"]["stage"].get("ce_weight_power", 1.0)
     if saved_power != ce_weight_power:
         raise ValueError(f"{name} was trained with ce_weight_power={saved_power}, not {ce_weight_power}")

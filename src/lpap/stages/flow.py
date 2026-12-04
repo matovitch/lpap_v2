@@ -22,6 +22,22 @@ from lpap.runtime.run import BEST, ProgressFn, RunConfig, RunResult, run
 RUN = "flow"
 
 
+def variant_tag(model: ModelConfig) -> str:
+    """Short tag distinguishing non-default Stage-1 input/prior regimes; empty for legacy defaults."""
+    tags = []
+    if model.normalize:
+        tags.append("norm")
+    if model.prior.kind != "lognormal":
+        tags.append(model.prior.kind)
+    return "-".join(tags)
+
+
+def run_name(model: ModelConfig) -> str:
+    """Canonical Stage-1 run name for ``model`` (``flow`` for defaults, else ``flow-<tag>``)."""
+    tag = variant_tag(model)
+    return f"{RUN}-{tag}" if tag else RUN
+
+
 @dataclass(frozen=True)
 class FlowStageConfig:
     seed: int
@@ -78,8 +94,8 @@ class FlowTask:
         self.config = config
         # Validation analogue of the training loss: round-trip metrics alone favour barely trained fields.
         self.best_metric = "objective"
-        self.images = images
-        self.device = images.device
+        self.images = images.with_normalization(model.normalize)
+        self.device = self.images.device
         torch.manual_seed(config.seed)
         self.field = FlowField(model.flow).to(self.device)
         self.ema = copy.deepcopy(self.field).requires_grad_(False)
@@ -89,12 +105,16 @@ class FlowTask:
         self.optimizer = torch.optim.AdamW(self.field.parameters(), lr=config.learning_rate)
         self.generator = torch.Generator().manual_seed(config.seed)
         self.step = 0
-        self.validation_images = images.validation_batches(config.validation_batch_size, config.validation_batch_count)
+        self.validation_images = self.images.validation_batches(
+            config.validation_batch_size, config.validation_batch_count
+        )
 
     def _prior(self, batch: int, generator: torch.Generator) -> torch.Tensor:
         shape = (batch, 1, self.model.value_count)
         prior = self.model.prior
-        return sample_prior(shape, sigma=prior.sigma, scale=prior.scale, generator=generator).to(self.device)
+        return sample_prior(shape, kind=prior.kind, sigma=prior.sigma, scale=prior.scale, generator=generator).to(
+            self.device
+        )
 
     def _time(self, batch: int, generator: torch.Generator) -> torch.Tensor:
         config = self.config
@@ -194,10 +214,16 @@ class FlowTask:
         image = self.validation_images[0][: config.gallery_count]
         generator = torch.Generator().manual_seed(config.validation_seed + 1)
         prior = self._prior(image.shape[0], generator).squeeze(1)
-        rows = [image_tiles(image), energy_tiles(encode(field, image, max(config.round_trip_steps)))]
-        rows += [image_tiles(render(field, encode(field, image, k), k)) for k in config.round_trip_steps]
+        mean, std = self.images.mean, self.images.std
+        rows = [
+            image_tiles(image, mean=mean, std=std),
+            energy_tiles(encode(field, image, max(config.round_trip_steps))),
+        ]
+        rows += [
+            image_tiles(render(field, encode(field, image, k), k), mean=mean, std=std) for k in config.round_trip_steps
+        ]
         rows += [energy_tiles(prior)]
-        rows += [image_tiles(render(field, prior, k)) for k in config.gallery_sample_steps]
+        rows += [image_tiles(render(field, prior, k), mean=mean, std=std) for k in config.gallery_sample_steps]
         return write_png(path, grid(rows))
 
     def state_dict(self) -> dict[str, Any]:
@@ -227,19 +253,31 @@ def train(
     store: ArtifactStore,
     progress: ProgressFn | None = None,
     *,
-    name: str = RUN,
+    name: str | None = None,
 ) -> RunResult:
-    """Train into run ``name`` (``flow`` is what later stages load; others are experiments)."""
+    """Train into run ``name`` (defaults to ``run_name(model)``, which later stages load)."""
     task = FlowTask(model, config, images)
-    resolved = {"model": to_dict(model), "stage": to_dict(config)}
-    return run(task, run=name, config=resolved, run_config=config.run, store=store, progress=progress)
+    resolved = {"model": to_dict(model), "stage": to_dict(config), "input_stats": task.images.stats_dict()}
+    target = run_name(model) if name is None else name
+    return run(task, run=target, config=resolved, run_config=config.run, store=store, progress=progress)
 
 
-def load_field(model: ModelConfig, store: ArtifactStore, device: torch.device | str) -> FlowField:
+def load_field(
+    model: ModelConfig, store: ArtifactStore, device: torch.device | str, *, run_name: str | None = None
+) -> FlowField:
     """Best flow weights, for the stages that follow."""
-    path = store.fetch(RUN, BEST)
+    target = globals()["run_name"](model) if run_name is None else run_name
+    path = store.fetch(target, BEST)
     if path is None:
-        raise FileNotFoundError("no flow best checkpoint; run stage 1 first")
+        raise FileNotFoundError(f"no {target} best checkpoint; run stage 1 first")
+    payload = checkpoint.load(path)
+    saved_model = payload.get("config", {}).get("model", {})
+    saved_normalize = saved_model.get("normalize", False)
+    if saved_normalize != model.normalize:
+        raise ValueError(f"{target} was trained with normalize={saved_normalize}, not {model.normalize}")
+    saved_prior_kind = saved_model.get("prior", {}).get("kind", "lognormal")
+    if saved_prior_kind != model.prior.kind:
+        raise ValueError(f"{target} was trained with prior.kind={saved_prior_kind!r}, not {model.prior.kind!r}")
     field = FlowField(model.flow)
-    field.load_state_dict(checkpoint.load(path)["weights"]["field"])
+    field.load_state_dict(payload["weights"]["field"])
     return field.to(device)

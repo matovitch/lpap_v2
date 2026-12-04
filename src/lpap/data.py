@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from pathlib import Path
 
 import torch
@@ -86,23 +87,79 @@ def split_indices(count: int) -> tuple[Int[torch.Tensor, train], Int[torch.Tenso
     return order[validation_count:].sort().values, order[:validation_count].sort().values
 
 
-def to_model_input(images: UInt8[torch.Tensor, "batch 1 side side"]) -> Float[torch.Tensor, "batch 1 n"]:
-    """``/255`` then Hilbert order."""
-    return hilbert_flatten(images.to(torch.float32) / 255.0)
+def to_model_input(
+    images: UInt8[torch.Tensor, "batch 1 side side"], *, mean: float = 0.0, std: float = 1.0
+) -> Float[torch.Tensor, "batch 1 n"]:
+    """``(images / 255 - mean) / std`` then Hilbert order."""
+    values = images.to(torch.float32) / 255.0
+    if mean != 0.0 or std != 1.0:
+        values = (values - mean) / std
+    return hilbert_flatten(values)
 
 
 class ImageSet:
-    """All images resident on ``device`` as uint8, with the fixed split."""
+    """All images resident on ``device`` as uint8, with the fixed split and optional train-split standardization."""
 
-    def __init__(self, images: UInt8[torch.Tensor, "count 1 side side"], device: torch.device | str) -> None:
+    def __init__(
+        self,
+        images: UInt8[torch.Tensor, "count 1 side side"],
+        device: torch.device | str,
+        *,
+        normalize: bool = False,
+    ) -> None:
         self.images = images.to(device)
         self.device = self.images.device
         train, validation = split_indices(images.shape[0])
         self.train = train.to(self.device)
         self.validation = validation.to(self.device)
+        self._train_stats: tuple[float, float] | None = None
+        self.normalize = normalize
+        self.mean, self.std = self.train_stats() if normalize else (0.0, 1.0)
+
+    def train_stats(self, chunk_size: int = 16384) -> tuple[float, float]:
+        """Exact ``(mean, std)`` of ``images / 255`` over the training split (cached, chunked in float64)."""
+        if self._train_stats is None:
+            total = 0
+            sum_x = 0.0
+            sum_x2 = 0.0
+            for start in range(0, self.train.numel(), chunk_size):
+                idx = self.train[start : start + chunk_size]
+                chunk = self.images[idx].to(torch.float32) / 255.0
+                total += chunk.numel()
+                sum_x += float(chunk.sum(dtype=torch.float64))
+                sum_x2 += float(chunk.square().sum(dtype=torch.float64))
+            mean = sum_x / total
+            std = math.sqrt(max(sum_x2 / total - mean * mean, 0.0))
+            if std == 0.0:
+                raise ValueError("training split has zero variance; cannot normalize")
+            self._train_stats = (mean, std)
+        return self._train_stats
+
+    def with_normalization(self, normalize: bool) -> ImageSet:
+        """Zero-copy view sharing ``images`` and split tensors with the requested normalization."""
+        if normalize == self.normalize:
+            return self
+        view = object.__new__(ImageSet)
+        view.images = self.images
+        view.device = self.device
+        view.train = self.train
+        view.validation = self.validation
+        view._train_stats = self._train_stats
+        view.normalize = normalize
+        view.mean, view.std = view.train_stats() if normalize else (0.0, 1.0)
+        self._train_stats = view._train_stats
+        return view
+
+    def stats_dict(self) -> dict[str, float]:
+        return {"mean": self.mean, "std": self.std}
+
+    def denormalize(self, values: torch.Tensor) -> torch.Tensor:
+        if self.mean == 0.0 and self.std == 1.0:
+            return values
+        return values * self.std + self.mean
 
     def batch(self, indices: Int[torch.Tensor, batch]) -> Float[torch.Tensor, "batch 1 n"]:
-        return to_model_input(self.images[indices.to(self.device)])
+        return to_model_input(self.images[indices.to(self.device)], mean=self.mean, std=self.std)
 
     def sample_train(self, batch_size: int, generator: torch.Generator) -> Float[torch.Tensor, "batch 1 n"]:
         """``generator`` lives on CPU so its state is device independent."""

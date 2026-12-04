@@ -15,23 +15,33 @@ from importlib import resources
 from typing import Any, TypeVar
 
 from lpap.decoder import DecoderConfig
-from lpap.flow import FlowConfig
+from lpap.flow import PRIOR_KINDS, FlowConfig
 from lpap.geometry import PairSpec
 from lpap.surrogate import SurrogateConfig
 
 T = TypeVar("T")
 
 
+class ConfigError(ValueError):
+    pass
+
+
 @dataclass(frozen=True)
 class PriorConfig:
+    kind: str
     sigma: float
     scale: float
+
+    def __post_init__(self) -> None:
+        if self.kind not in PRIOR_KINDS:
+            raise ConfigError(f"prior.kind: expected one of {PRIOR_KINDS}, got {self.kind!r}")
 
 
 @dataclass(frozen=True)
 class ModelConfig:
     value_count: int
     image_side: int
+    normalize: bool
     flow: FlowConfig
     prior: PriorConfig
     surrogate: SurrogateConfig
@@ -50,10 +60,6 @@ class StorageConfig:
     images_bucket: str
     images_remote: str
     artifacts_repo: str
-
-
-class ConfigError(ValueError):
-    pass
 
 
 def _is_optional(annotation: Any) -> bool:

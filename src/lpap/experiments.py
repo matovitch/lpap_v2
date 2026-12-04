@@ -185,6 +185,29 @@ S5_COMBO_100K = [
     ),
 ]
 
+# S6: auto train-split signal normalization + N(0, 1) Stage-1 prior + per-pair 2-step FlowField restorers R_c,
+# using the S5 combo recipe (constant-LR AdamW 1.68e-4 + decoder.rms_eps=None + decoder.position=False + a^2 CE).
+S6_NORM_NORMAL_RC2 = [
+    _arm(
+        "s6",
+        "norm-normal-rc2",
+        2987,
+        stop_at=15000,
+        optimizer="adamw",
+        lr=1.68e-4,
+        model_overrides={
+            "normalize": True,
+            "prior.kind": "normal",
+            "decoder.rms_eps": None,
+            "decoder.position": False,
+        },
+        min_lr_ratio=1.0,
+        ce_weight_power=2.0,
+        restorer_steps=2,
+        **{"run.budget_minutes": 300},
+    ),
+]
+
 STUDIES: dict[str, list[Arm]] = {
     "s2b-mixed": S2B_MIXED,
     "s3-decrms": S3_DECRMS,
@@ -196,4 +219,5 @@ STUDIES: dict[str, list[Arm]] = {
     "s5-combo": S5_COMBO,
     "s5-combo-65k": S5_COMBO_65K,
     "s5-combo-100k": S5_COMBO_100K,
+    "s6-norm-normal-rc2": S6_NORM_NORMAL_RC2,
 }
