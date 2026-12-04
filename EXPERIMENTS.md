@@ -1114,32 +1114,61 @@ Resumed `s6-norm-normal-rc2-s2987` toward 65k (`study_name = "s6-norm-normal-rc2
 
 ---
 
-## S7: DC-drift control — batch `signed_mass_weight` vs per-image zero-centering (`s7-dc-control`, pre-registered 2026-12-04)
+## S7: DC-drift control (`s7-dc-control`, 2026-12-04)
 
-**Question:** Does eliminating S6's unpenalized DC drift improve both convergence speed and stability at 15k, and how
-does a small batch-level `signed_mass_weight` compare against architectural per-image mean subtraction (`energy -
-energy.mean(-1, keepdim=True)` in `_encode`, no side channel)?
+**Question:** Does eliminating S6's unpenalized DC drift improve both convergence speed and stability at 15k?
 
-**Arms (`s7-dc-control`, 2 × 15k ≈ 3.4h on RTX PRO 6000, seed `2987`, same `*-norm-normal-*` teachers and S6 recipe):**
-- **`s7-sm5e4-s2987`:** S6 recipe + `signed_mass_weight = 5e-4` (batch-level DC anchor; gradient-calibrated from S6
-  where unweighted `grad_signed_mass_encoder ≈ 3–6` near `|mean| = 0.03` and `200–450` at `|mean| = 0.4–0.6` vs
-  `grad_image_l2_encoder ≈ 0.30`).
-- **`s7-center-s2987`:** S6 recipe + `center_energy = True` (`energy = energy - energy.mean(dim=-1, keepdim=True)`
-  inside `_encode`; pure LPAP, zero side channel, zero loss hyperparameters).
+### Arm 0 (`s7-sm5e4-s2987`, batch `signed_mass_weight = 5e-4`, stopped at 12.5k by molab container reclamation)
+
+Ran on the reused 4.1h-old RTX PRO 6000 sandbox (reclaimed around ~6h total container age; uploaded to HF through step
+**`12,500`**; `config_json` verified 100% identical to `s6-norm-normal-rc2-s2987` except `signed_mass_weight = 5e-4`).
+
+**Validation trajectory (`valA` raw `[0, 1]` MSE ×1e-3 via `× 0.0634692`, seed `2987`):**
+
+| Step | `s7-sm5e4` (raw eq) | `s6` (raw eq) | Δ | `s7-sm5e4` (`c128 / c256 / c512 / ll`) | `e_mean` | `sMass` | `ukl` | `area / span` |
+|---:|---:|---:|---:|---|---:|---:|---:|---:|
+| 500 | **13.63** | 14.16 | −3.7% | — | — | — | — | — |
+| 2,000 | 10.02 | **7.71** | +30.0% | — | — | — | 0.065 | — |
+| 5,000 | 7.11 | **6.00** | +18.5% | — | — | — | — | — |
+| 10,000 | 6.13 | **5.28** | +16.1% | — | `|≤0.05|` | 0.01–0.22 | — | — |
+| **12,500 (last)** | **5.954** | **~5.10** | **+16.7%** | **`13.35 / 7.09 / 2.73 / 0.64`** | **`|≤0.05|`** | **0.01–0.22** | **0.158** | **21–44 span** |
+
+- **Verdict (H19a confirmed, H19b falsified for `sm5e4`):** `signed_mass_weight = 5e-4` cleanly killed DC oscillation
+  (`|e_mean| ≤ 0.05`, `sMass = 0.01–0.22`), **but degraded reconstruction by `+16%–30%`** across steps `2k–12.5k`
+  (`lossless` 2.5× worse at `0.64` vs `~0.25`, `restorer_energy_l2 = 0.068` vs `0.040`, `usage_kl = 0.158` vs `0.288`,
+  wider `gather_span = 21–44` vs `11–13`, denser/blockier gallery).
+- **Loss & gradient share audit:** `5e-4 · signed_mass` represented only **`0.097%` of total `loss`** at median
+  (`p90 = 0.44%`, `max = 1.39%`; `0.11%` of `image_l2`) and only **`1.52%` of total encoder gradient norm**
+  (`p90 = 5.65%`, `max = 11.9%`). Yet steps `400–1250` diverged sharply (`grad_norm` spiked to `2.09` vs `1.52`,
+  `lossless` doubled `0.012 → 0.026`). Because `signed_mass` concentrates its gradient on the 1-D DC bias mode (where
+  AdamW normalizes per parameter) and is fed by random `±0.044` mini-batch brightness fluctuations, even a `0.1%` loss
+  term can perturb encoder–renderer invertibility or trigger an early basin split.
+- **Decision:** Retire batch `signed_mass_weight`; test **pure architectural DC control** (`energy_mean` in `_encode`,
+  zero loss term, zero mini-batch brightness noise, zero side channel).
+
+### Architectural DC-Control Head-to-Head (`s7-dc-control`, pre-registered 2026-12-04)
+
+**Arms (2 × 15k ≈ 3.4h on a fresh RTX PRO 6000 molab session, seed `2987`, same `*-norm-normal-*` teachers and S6 recipe):**
+- **`s7-anchor-s2987` (`energy_mean = "image"`, runs first):** `e = e - e.mean(-1) + x.mean(-1)` inside `_encode`.
+  Since `e = x + Δe`, this is exact **zero-mean residual / mass conservation** (`mean(Δe) = 0`), pinning global
+  `E[e] = E[x] = 0` (under `normalize = True`, `x.mean(-1)` is per-image brightness relative to the dataset mean),
+  eliminating global DC drift by construction while preserving Stage 1's exact per-image brightness channel
+  (`corr(e_mean, img_mean) = +0.998`) with zero Stage-1 shock and zero side channel.
+- **`s7-center-s2987` (`energy_mean = "zero"`, runs second):** `e = e - e.mean(-1)` inside `_encode`. Eliminates both
+  global DC drift and per-image DC floors (`[-0.58, +1.07]`), leaving brightness to live in peak sign asymmetry
+  (skewness) across the 1023 remaining degrees of freedom.
 - **Control reference:** `s6-norm-normal-rc2-s2987` @ 15k (`0.07726` norm = `4.904e-3` raw-equiv; `10k–15k` `sMass`
   bounced `0.13..14.41` with `valA` spikes up to `5.721e-3`).
 
 **Predictions (written before running):**
-- **H19a (stability):** Both arms dramatically reduce `10k–15k` validation oscillation compared to S6 (`|e_mean| < 0.05`
-  on `sm5e4`, identically `0` on `center`).
-- **H19b (`sm5e4` vs `center`):** `sm5e4` preserves per-image DC brightness (`corr(e_mean, img_mean) ≈ +0.98`) and
-  step-0 compatibility with the Stage 1–4 teachers, so it is expected to converge faster and reach lower `image_l2`
-  than both S6 (`4.904e-3`) and `center`. `center` pays an initial step-0 brightness-stripping shift (forcing the local
-  conv encoder/renderer to encode global brightness into sparse patterns without a side channel), but eliminates
-  per-image DC floors (`[-0.58, +1.07]`) on bright/dark images — watch whether `center` catches up by 15k or gains on
-  `kept_share_c128` / bright-dark images.
-- **Decision rule:** Whichever arm beats S6 (`< 4.904e-3` raw-equiv @ 15k) with calm `|e_mean|` and healthy
-  footprints/support becomes the new base for the 65k+ run (with WSD cooldown).
+- **H19c (stability):** Both arms eliminate S6's global DC drift (`energy_mean` identically `0` on `center`, pinned to
+  the validation batch's fixed `image.mean()` ≈ `0` on `anchor`) without the `signed_mass_weight` AdamW bias fight.
+- **H19d (`anchor` vs `center` vs S6):** `anchor` matches Stage 1 from step 0 and preserves contrast-in-variance +
+  brightness-in-mean, so it should beat S6 (`< 4.904e-3` raw-equiv @ 15k) with a smooth validation curve. `center`
+  pays an initial step-0 brightness-stripping adjustment but removes per-image DC floors on bright/dark images — watch
+  whether it matches/beats `anchor` on `kept_share_c128` or lags on overall `image_l2`.
+- **Decision rule:** Whichever arm beats S6 (`< 4.904e-3` raw-equiv @ 15k) cleanly becomes the new base for the 65k+
+  run (with WSD cooldown).
 
 ## Planned (not pre-registered yet)
 

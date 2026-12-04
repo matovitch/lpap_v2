@@ -253,13 +253,14 @@ S6_NORM_NORMAL_RC2_65K = [
     ),
 ]
 
-# S7: DC-drift control head-to-head at 15k on the S6 recipe (seed 2987, same norm-normal teachers):
-#   1) sm5e4: batch-level signed_mass_weight = 5e-4 (pins global batch mean, preserves per-image DC brightness)
-#   2) center: per-image energy centering (energy - energy.mean(-1)) in _encode (no side channel, zero hyperparameters)
+# S7: Architectural DC-drift control head-to-head at 15k on the S6 recipe (seed 2987, same norm-normal teachers):
+#   1) anchor: image-anchored energy mean (e - mean(e) + mean(x)) in _encode — zero-mean flow residual, zero global drift
+#   2) center: per-image zero-centering (e - mean(e)) in _encode — zero per-image mean, brightness via skewness/peaks
+# (Earlier Arm 0 s7-sm5e4-s2987 with signed_mass_weight=5e-4 ran to 12.5k and regressed +17%; see EXPERIMENTS.md.)
 S7_DC_CONTROL = [
     _arm(
         "s7",
-        "sm5e4",
+        "anchor",
         2987,
         stop_at=15000,
         optimizer="adamw",
@@ -273,7 +274,7 @@ S7_DC_CONTROL = [
         min_lr_ratio=1.0,
         ce_weight_power=2.0,
         restorer_steps=2,
-        signed_mass_weight=5e-4,
+        energy_mean="image",
         **{"run.budget_minutes": 240},
     ),
     _arm(
@@ -292,7 +293,7 @@ S7_DC_CONTROL = [
         min_lr_ratio=1.0,
         ce_weight_power=2.0,
         restorer_steps=2,
-        center_energy=True,
+        energy_mean="zero",
         **{"run.budget_minutes": 240},
     ),
 ]

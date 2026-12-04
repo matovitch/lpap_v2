@@ -43,6 +43,7 @@ from lpap.stages.flow import learning_rate, load_field, top_share, variant_tag
 RUN = "ae"
 GROUPS = ("encoder", "renderer", "surrogates", "decoders", "restorers")
 OPTIMIZERS = ("adamw", "schedulefree")
+ENERGY_MEANS = ("free", "zero", "image")
 FOOTPRINT_SITES = 16  # energy coordinates probed per image for the gathering footprint
 
 
@@ -106,7 +107,7 @@ class AEStageConfig:
     ce_weight_power: float
     signed_mass_weight: float
     signed_mass_tau: float
-    center_energy: bool
+    energy_mean: str
     surrogate_gradient: bool
     side: SideTerms
     validation_batch_size: int
@@ -140,6 +141,8 @@ class AETask:
         self.config = config
         if config.restorer_steps is not None and config.restorer_steps < 0:
             raise ValueError(f"restorer_steps must be non-negative, got {config.restorer_steps}")
+        if config.energy_mean not in ENERGY_MEANS:
+            raise ValueError(f"unknown energy_mean {config.energy_mean!r}; expected one of {ENERGY_MEANS}")
         self.restorer_steps = config.restorer_steps or 0
         self.geometries = geometries
         self.lossy = [name for name, geometry in geometries.items() if not geometry.is_lossless]
@@ -248,8 +251,10 @@ class AETask:
     def _encode(self, image: torch.Tensor) -> torch.Tensor:
         steps = self.config.encoder_steps or self.config.integration_steps
         energy = integrate(self.run_encoder, image, t0=-1.0, t1=0.0, steps=steps, bf16=self.config.bf16).squeeze(1)
-        if self.config.center_energy:
+        if self.config.energy_mean == "zero":
             energy = energy - energy.mean(dim=-1, keepdim=True)
+        elif self.config.energy_mean == "image":
+            energy = energy - energy.mean(dim=-1, keepdim=True) + image.squeeze(1).float().mean(dim=-1, keepdim=True)
         return energy
 
     def _restore(self, name: str, decoded: torch.Tensor) -> torch.Tensor:
