@@ -106,6 +106,7 @@ class AEStageConfig:
     ce_weight_power: float
     signed_mass_weight: float
     signed_mass_tau: float
+    center_energy: bool
     surrogate_gradient: bool
     side: SideTerms
     validation_batch_size: int
@@ -246,7 +247,10 @@ class AETask:
 
     def _encode(self, image: torch.Tensor) -> torch.Tensor:
         steps = self.config.encoder_steps or self.config.integration_steps
-        return integrate(self.run_encoder, image, t0=-1.0, t1=0.0, steps=steps, bf16=self.config.bf16).squeeze(1)
+        energy = integrate(self.run_encoder, image, t0=-1.0, t1=0.0, steps=steps, bf16=self.config.bf16).squeeze(1)
+        if self.config.center_energy:
+            energy = energy - energy.mean(dim=-1, keepdim=True)
+        return energy
 
     def _restore(self, name: str, decoded: torch.Tensor) -> torch.Tensor:
         return integrate(

@@ -253,6 +253,50 @@ S6_NORM_NORMAL_RC2_65K = [
     ),
 ]
 
+# S7: DC-drift control head-to-head at 15k on the S6 recipe (seed 2987, same norm-normal teachers):
+#   1) sm5e4: batch-level signed_mass_weight = 5e-4 (pins global batch mean, preserves per-image DC brightness)
+#   2) center: per-image energy centering (energy - energy.mean(-1)) in _encode (no side channel, zero hyperparameters)
+S7_DC_CONTROL = [
+    _arm(
+        "s7",
+        "sm5e4",
+        2987,
+        stop_at=15000,
+        optimizer="adamw",
+        lr=1.68e-4,
+        model_overrides={
+            "normalize": True,
+            "prior.kind": "normal",
+            "decoder.rms_eps": None,
+            "decoder.position": False,
+        },
+        min_lr_ratio=1.0,
+        ce_weight_power=2.0,
+        restorer_steps=2,
+        signed_mass_weight=5e-4,
+        **{"run.budget_minutes": 240},
+    ),
+    _arm(
+        "s7",
+        "center",
+        2987,
+        stop_at=15000,
+        optimizer="adamw",
+        lr=1.68e-4,
+        model_overrides={
+            "normalize": True,
+            "prior.kind": "normal",
+            "decoder.rms_eps": None,
+            "decoder.position": False,
+        },
+        min_lr_ratio=1.0,
+        ce_weight_power=2.0,
+        restorer_steps=2,
+        center_energy=True,
+        **{"run.budget_minutes": 240},
+    ),
+]
+
 STUDIES: dict[str, list[Arm]] = {
     "s2b-mixed": S2B_MIXED,
     "s3-decrms": S3_DECRMS,
@@ -267,4 +311,5 @@ STUDIES: dict[str, list[Arm]] = {
     "s6-norm-normal-rc2": S6_NORM_NORMAL_RC2,
     "s6-norm-normal-rc2-sf": S6_NORM_NORMAL_RC2_SF,
     "s6-norm-normal-rc2-65k": S6_NORM_NORMAL_RC2_65K,
+    "s7-dc-control": S7_DC_CONTROL,
 }

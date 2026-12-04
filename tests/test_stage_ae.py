@@ -423,3 +423,46 @@ def test_normalized_normal_prior_pipeline_names_and_ae(tmp_path):
     assert saved["config"]["model"]["prior"]["kind"] == "normal"
     assert saved["config"]["stage"]["restorer_steps"] == 2
     assert saved["config"]["input_stats"]["std"] == pytest.approx(images.train_stats()[1])
+
+
+def test_center_energy_zeros_per_image_mean_and_routes_gradients(tmp_path):
+    model = load_model(TINY)
+    geometries = {name: PairGeometry(model.pair(name), model.value_count) for name in ("c512_k32", "lossless")}
+    # Bright-shifted images guarantee non-zero per-image energy mean when center_energy is False.
+    images = ImageSet(torch.randint(180, 255, (40, 1, 32, 32), dtype=torch.uint8), "cpu")
+    store = ArtifactStore(tmp_path, None)
+    _teachers(model, geometries, images, store)
+    base_overrides = {
+        **FAST,
+        "batch_size": 4,
+        "warmup_steps": 1,
+        "integration_steps": 2,
+        "restorer_steps": 2,
+        "validation_batch_size": 4,
+        "validation_batch_count": 1,
+        "gallery_count": 2,
+        "run.steps": 1,
+        "run.log_every": 1,
+        "run.validate_every": 1,
+        "run.checkpoint_every": 1,
+    }
+    batch = images.sample_train(4, torch.Generator().manual_seed(0))
+
+    uncentered = ae.AETask(model, load(ae.AEStageConfig, "ae", base_overrides), geometries, images, store)
+    centered = ae.AETask(
+        model, load(ae.AEStageConfig, "ae", {**base_overrides, "center_energy": True}), geometries, images, store
+    )
+    raw_energy, _, _, _ = uncentered._forward(batch, train=False)
+    zero_energy, metrics, _, _ = centered._forward(batch, train=True)
+    assert raw_energy.mean(dim=-1).abs().min() > 0.1
+    assert zero_energy.mean(dim=-1).abs().max() < 1e-6
+    assert torch.allclose(zero_energy, raw_energy - raw_energy.mean(dim=-1, keepdim=True), atol=1e-6)
+    assert metrics["positive_mass"].item() == pytest.approx(metrics["negative_mass"].item(), abs=1e-6)
+
+    centered.optimizer.zero_grad(set_to_none=True)
+    metrics["image_l2"].backward()
+    assert any(p.grad is not None and p.grad.abs().sum() > 0 for p in centered.encoder.parameters())
+    assert any(p.grad is not None and p.grad.abs().sum() > 0 for p in centered.renderer.parameters())
+    assert any(p.grad is not None and p.grad.abs().sum() > 0 for p in centered.restorers.parameters())
+    assert all(p.grad is None for p in centered.surrogates.parameters())
+    assert all(p.grad is None for p in centered.decoders.parameters())

@@ -1075,6 +1075,72 @@ raw-equiv MSE (**+31.5% worse** than S6 AdamW `4.904e-3`, and behind S5 `5.441e-
 - **Decision:** Keep AdamW for S6; prefer **AdamW + WSD / cosine cooldown** (rather than Schedule-Free) when we want
   late-stage smoothing on long runs.
 
+### `s6-norm-normal-rc2-s2987` Continuation (`15k → 50.5k`, stopped early 2026-12-04, RTX PRO 6000)
+
+Resumed `s6-norm-normal-rc2-s2987` toward 65k (`study_name = "s6-norm-normal-rc2-65k"`), cleanly interrupted at step
+**`50,559`** after diagnosing severe validation oscillation in `20k–50k`.
+
+**Milestones (`valA` raw `[0, 1]` MSE ×1e-3 via `× 0.0634692`, seed `2987`):**
+
+| Step | `image_l2` (norm) | raw eq ×1e-3 | `c128 / c256 / c512 / ll` (raw eq) | `e_mean` | `sMass` | `kept128` | `pAcc128` | `probe_ce` |
+|---:|---:|---:|---|---:|---:|---:|---:|---:|
+| 15,000 | 0.07726 | 4.904 | `11.14 / 6.10 / 2.12 / 0.26` | `+0.197` | 3.90 | 0.856 | 0.729 | 0.1360 |
+| 20,000 (spike) | 0.08594 | 5.455 | `11.74 / 7.00 / 2.83 / 0.26` | **`-0.359`** | 12.93 | 0.799 | 0.755 | 0.1415 |
+| 30,500 (trough) | 0.06651 | 4.221 | `9.73 / 5.22 / 1.76 / 0.18` | `-0.022` | 0.06 | 0.870 | 0.788 | 0.1070 |
+| 40,000 (spike) | 0.08058 | 5.114 | `11.16 / 6.45 / 2.47 / 0.38` | **`-0.322`** | 10.40 | 0.893 | 0.809 | 0.0798 |
+| 47,000 (trough) | 0.06783 | 4.305 | `9.74 / 5.33 / 1.88 / 0.27` | `-0.081` | 0.67 | 0.907 | 0.812 | 0.0762 |
+| **50,000 (new best)** | **0.06577** | **4.174** | **`9.51 / 5.17 / 1.80 / 0.22`** | **`-0.009`** | **0.02** | **0.915** | **0.821** | **0.0719** |
+| 50,500 (500 steps later) | 0.06835 | 4.338 | `9.79 / 5.34 / 1.98 / 0.23` | **`-0.311`** | 9.66 | 0.908 | 0.783 | 0.0962 |
+
+- **New overall project record:** `best.pt` at step **`50,000`** reached **`4.174e-3`** raw-equiv MSE, beating
+  `s5-combo-s2987`'s 76.5k record (`4.226e-3`, −1.2%) in 26.5k fewer steps while still oscillating wildly.
+- **Root-cause diagnosis of the erratic `20k–50k` curve (59-metric correlation + GPU probe):**
+  1. **Unpenalized global DC drift is the primary driver:** For `step ≥ 20k`, `signed_mass` (`≈ (energy_mean / 0.1)²`)
+     correlates **`r = +0.809`** with validation `image_l2` (strongest non-loss correlate). Under `signed_mass_weight =
+     0.0`, `energy_mean` swung between `-0.602` and `+0.569` (median `|eMean| = 0.28–0.34`, ~2× wider than S5's
+     `0.16–0.18`). Every spike (`norm > 0.080`) occurred at large `|eMean|`; every trough/best occurred near `eMean ≈ 0`.
+  2. **Decoder CE is *not* starving the encoder:** Between near-zero-mean troughs `30.5k → 50k`, `probe_ce` dropped
+     `0.1070 → 0.0719` (−33%), `surrogate_ce` dropped `0.0322 → 0.0228` (−29%), `kept_share_c128` rose `0.870 → 0.915`,
+     and `probe_accuracy_c128` rose `0.788 → 0.821` purely from `image_l2`.
+  3. **Per-image vs global DC decomposition (256-image GPU probe on Stage 1, S6 `best.pt`, S6 `last.pt`):**
+     - `Stage 1 flow`: `batch_mean = -0.0100`, `per_img_std = 0.3553`, `min..max = -0.944..+1.347`,
+       **`corr(e_mean, img_mean) = +0.998`**.
+     - `S6 best.pt` (step `50,000`): `batch_mean = -0.0090`, `per_img_std = 0.2620`, `min..max = -0.582..+1.074`,
+       **`corr(e_mean, img_mean) = +0.979`**.
+     - `S6 last.pt` (step `50,559`, 559 steps later): `batch_mean = -0.3788`, `per_img_std = 0.2161`,
+       `min..max = -0.782..+0.553`, **`corr(e_mean, img_mean) = +0.924`**.
+     - The erratic oscillation is a **pure global constant offset** added across all images, whereas individual image
+       energy means directly carry image brightness (`r = +0.98–1.00`) through the local residual 1-D conv flow.
+
+---
+
+## S7: DC-drift control — batch `signed_mass_weight` vs per-image zero-centering (`s7-dc-control`, pre-registered 2026-12-04)
+
+**Question:** Does eliminating S6's unpenalized DC drift improve both convergence speed and stability at 15k, and how
+does a small batch-level `signed_mass_weight` compare against architectural per-image mean subtraction (`energy -
+energy.mean(-1, keepdim=True)` in `_encode`, no side channel)?
+
+**Arms (`s7-dc-control`, 2 × 15k ≈ 3.4h on RTX PRO 6000, seed `2987`, same `*-norm-normal-*` teachers and S6 recipe):**
+- **`s7-sm5e4-s2987`:** S6 recipe + `signed_mass_weight = 5e-4` (batch-level DC anchor; gradient-calibrated from S6
+  where unweighted `grad_signed_mass_encoder ≈ 3–6` near `|mean| = 0.03` and `200–450` at `|mean| = 0.4–0.6` vs
+  `grad_image_l2_encoder ≈ 0.30`).
+- **`s7-center-s2987`:** S6 recipe + `center_energy = True` (`energy = energy - energy.mean(dim=-1, keepdim=True)`
+  inside `_encode`; pure LPAP, zero side channel, zero loss hyperparameters).
+- **Control reference:** `s6-norm-normal-rc2-s2987` @ 15k (`0.07726` norm = `4.904e-3` raw-equiv; `10k–15k` `sMass`
+  bounced `0.13..14.41` with `valA` spikes up to `5.721e-3`).
+
+**Predictions (written before running):**
+- **H19a (stability):** Both arms dramatically reduce `10k–15k` validation oscillation compared to S6 (`|e_mean| < 0.05`
+  on `sm5e4`, identically `0` on `center`).
+- **H19b (`sm5e4` vs `center`):** `sm5e4` preserves per-image DC brightness (`corr(e_mean, img_mean) ≈ +0.98`) and
+  step-0 compatibility with the Stage 1–4 teachers, so it is expected to converge faster and reach lower `image_l2`
+  than both S6 (`4.904e-3`) and `center`. `center` pays an initial step-0 brightness-stripping shift (forcing the local
+  conv encoder/renderer to encode global brightness into sparse patterns without a side channel), but eliminates
+  per-image DC floors (`[-0.58, +1.07]`) on bright/dark images — watch whether `center` catches up by 15k or gains on
+  `kept_share_c128` / bright-dark images.
+- **Decision rule:** Whichever arm beats S6 (`< 4.904e-3` raw-equiv @ 15k) with calm `|e_mean|` and healthy
+  footprints/support becomes the new base for the 65k+ run (with WSD cooldown).
+
 ## Planned (not pre-registered yet)
 
 - **S3: encoder steps × exploration.** A 2 × 2 design: encoder 4 / 8 steps (renderer 4) × no exploration / the
