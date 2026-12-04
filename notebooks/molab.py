@@ -153,20 +153,24 @@ def _(mo):
 
 
 @app.cell
+def _(mo):
+    mo.md("""
+    ## 1. Flow
+
+    Bidirectional field on images and prior draws, plus a 4-step round-trip
+    loss. Best checkpoint = lowest validation `objective`
+    (`fm_euler + w · round_trip_l2_4`).
+    """)
+    return
+
+
+@app.cell
 def stage_variant_ui(mo):
     stage_normalize = mo.ui.checkbox(value=False, label="Normalize images (auto train mean/std)")
     stage_prior_kind = mo.ui.dropdown(
         options={"lognormal": "lognormal", "normal": "normal"}, value="lognormal", label="Stage-1 prior"
     )
-    mo.vstack(
-        [
-            mo.md(
-                "## 1. Flow\n\nBidirectional field on images and prior draws, plus a 4-step round-trip loss. Best checkpoint = lowest validation `objective` (`fm_euler + w · round_trip_l2_4`)."
-            ),
-            stage_normalize,
-            stage_prior_kind,
-        ]
-    )
+    mo.vstack([stage_normalize, stage_prior_kind])
     return stage_normalize, stage_prior_kind
 
 
