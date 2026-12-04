@@ -459,7 +459,7 @@ def ae_train(ae_button, ae_cfg, ae_stage, geometries, image_set, mo, model_confi
 def study_config(mo):
     from lpap import experiments
 
-    study_name = "s5-combo-65k"
+    study_name = "s5-combo-100k"
     study_arms = experiments.STUDIES[study_name]
     study_shutdown = mo.ui.checkbox(value=False, label="Shut down marimo session when study finishes")
     study_button = mo.ui.run_button(label=f"Run study {study_name}")
