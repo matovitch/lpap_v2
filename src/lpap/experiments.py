@@ -230,6 +230,29 @@ S6_NORM_NORMAL_RC2_SF = [
     ),
 ]
 
+# S6 65k continuation: resume s6-norm-normal-rc2-s2987 from 15k → 65k (~5.3h on RTX PRO 6000) to compare
+# directly against s5-combo-s2987 @ 63.5k (4.275e-3) and s4-soft-decrms-off-s2987 @ 65k (4.489e-3).
+S6_NORM_NORMAL_RC2_65K = [
+    _arm(
+        "s6",
+        "norm-normal-rc2",
+        2987,
+        stop_at=65000,
+        optimizer="adamw",
+        lr=1.68e-4,
+        model_overrides={
+            "normalize": True,
+            "prior.kind": "normal",
+            "decoder.rms_eps": None,
+            "decoder.position": False,
+        },
+        min_lr_ratio=1.0,
+        ce_weight_power=2.0,
+        restorer_steps=2,
+        **{"run.budget_minutes": 360},
+    ),
+]
+
 STUDIES: dict[str, list[Arm]] = {
     "s2b-mixed": S2B_MIXED,
     "s3-decrms": S3_DECRMS,
@@ -243,4 +266,5 @@ STUDIES: dict[str, list[Arm]] = {
     "s5-combo-100k": S5_COMBO_100K,
     "s6-norm-normal-rc2": S6_NORM_NORMAL_RC2,
     "s6-norm-normal-rc2-sf": S6_NORM_NORMAL_RC2_SF,
+    "s6-norm-normal-rc2-65k": S6_NORM_NORMAL_RC2_65K,
 }
