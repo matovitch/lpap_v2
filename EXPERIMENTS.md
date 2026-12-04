@@ -915,9 +915,54 @@ against our already-completed baseline `s4-soft-decrms-off-s2987` (`schedulefree
   `pAcc +1.7pp`), offset by **+18.4% worse `c512`** (`2.45` vs `2.07`), **+43% worse `lossless`** (`0.43` vs `0.30`),
   wider/noisier footprints (`area 24.4–27.5` vs `20.5`), and constant-LR AdamW validation bounce (including a transient
   `sMass = 2.325` / `valA = 6.005` spike at 13.5k that recovered to `5.413` at 14k).
-- **Next (`s5-combo-65k`):** Resuming `s5-combo-s2987` 15k → 65k (~4.9h on RTX PRO 6000) to compare directly against
-  `s4-soft-decrms-off-s2987` @ 65k (`valA 4.489e-3`) and see whether constant-LR AdamW plateaus on its noise floor or
-  keeps pushing `c128` ahead.
+
+### `s5-combo-s2987` 65k Results (2026-12-04, molab RTX PRO 6000, commit `23fd75d`)
+
+Resumed `s5-combo-s2987` from step 15,000 → 65,000 (~4 h 40 m on RTX PRO 6000; auto-shutdown terminated the sandbox
+cleanly after upload & Pushover).
+
+**Validation trajectory (`valA` from `log.sqlite`, L2 ×1e-3, seed `2987`):**
+
+| Step | `s4-soft-decrms-off` (SF, pos=on, p=1) | `s5-combo` (const AdamW, pos=off, p=2) | Δ | `s5-combo` (`c128 / c256 / c512 / ll`) | `area / span` | `kept128` | `pw128` | `ukl` | `sMass` |
+|---:|---:|---:|---:|---|---:|---:|---:|---:|---:|
+| 15,000 | 5.505 | **5.441** | −1.2% | `12.10 / 6.78 / 2.45 / 0.43` | 27.5 / 13.6 | 0.891 | 0.792 | 0.343 | 0.253 |
+| 30,000 | 4.984 | **4.859** | −2.5% | `10.86 / 6.03 / 2.24 / 0.31` | — | — | — | — | 1.766 |
+| 45,000 | **4.652** | 4.729 | +1.7% | `10.39 / 5.78 / 2.36 / 0.38` | — | — | — | — | 3.450 |
+| 50,000 | 4.608 | **4.446** | −3.5% | `9.85 / 5.53 / 2.13 / 0.28` | — | — | — | — | 2.200 |
+| 60,000 | 4.513 | **4.474** | −0.9% | `9.98 / 5.53 / 2.11 / 0.27` | — | — | — | — | 3.069 |
+| **63,500 (best)** | 4.507 | **4.275** | **−5.1%** | **`9.60 / 5.20 / 2.00 / 0.30`** | **29.6 / 14.5** | **0.939** | **0.872** | **0.249** | **1.837** |
+| 65,000 (last, spike) | **4.489** | 5.269 | +17.4% | `11.44 / 6.41 / 2.67 / 0.55` | 32.6 / 35.6 | 0.932 | 0.875 | 0.234 | 4.467 |
+
+*(5k-window median `valA` in `60k–65k`: `s5 = 4.347` (`sd = 0.299`) vs `s4 = 4.505` (`sd = 0.006`), **−3.5%**, still
+descending faster than `s4`: `4.526 → 4.347` from `45k–50k` to `60k–65k` vs `4.631 → 4.505` on `s4`. Reference
+`s4-soft-decrms-off-s2987` @ 65k best: `10.80 / 5.42 / 1.56 / 0.17`, `area/span = 22.7/13.5`, `kept128 = 0.938`,
+`pw128 = 0.884`, `ukl = 0.467`, `sMass = 0.537`.)*
+
+**Exact `valB` decomposition on `best.pt` (local RTX 5060, exact LPAP, L2 ×1e-3):**
+
+| Checkpoint | Mode | Mean | `c128_k16` | `c256_k24` | `c512_k32` | `lossless` | `dec_pen` (`− oracle`) |
+|---|---|---:|---:|---:|---:|---:|---:|
+| `s4-soft-decrms-off` @ 65k | oracle (exact kept) | 3.520 | 8.84 | 4.15 | **0.92** | **0.17** | — |
+| `s4-soft-decrms-off` @ 65k | soft scatter | 4.490 | 10.80 | 5.42 | **1.56** | **0.17** | +0.970 |
+| `s4-soft-decrms-off` @ 65k | hard argmax | 4.917 | 11.61 | 6.02 | **1.87** | **0.17** | +1.397 |
+| **`s5-combo` @ 63.5k** | **oracle (exact kept)** | **3.311** (−5.9%) | **7.76** (−12.2%) | **4.03** (−2.9%) | 1.15 (+25%) | 0.30 (+76%) | — |
+| **`s5-combo` @ 63.5k** | **soft scatter** | **4.273** (−4.8%) | **9.59** (−11.2%) | **5.20** (−4.1%) | 2.00 (+28%) | 0.30 (+76%) | **+0.962** |
+| **`s5-combo` @ 63.5k** | **hard argmax** | **4.750** (−3.4%) | **10.49** (−9.6%) | **5.90** (−2.0%) | 2.31 (+24%) | 0.30 (+76%) | +1.439 |
+
+- **Takeaways:**
+  1. **New overall best (`valA 4.275e-3`, −4.8% vs S4c 65k; `hard 4.750e-3`, −3.4%)** driven by a massive **`c128` win**
+     (`9.59` vs `10.80` soft, `7.76` vs `8.84` oracle — **−12.2%** — first time breaking below `10.0` soft / `8.0` oracle),
+     visibly cleaner and less blocky in the `best.pt` comparison gallery.
+  2. **The `c128` gain is encoder/renderer-driven, not decoder-driven:** even on oracle (no decoder), `s5` leads by
+     `−12.2%` on `c128` and lags on `c512`/`lossless` (`+25%`/`+76%`). Meanwhile overall soft `dec_pen` is actually
+     slightly *smaller* on `s5` (`+0.962` vs `+0.970`; smaller at both `c128` `+1.83 vs +1.96` and `c256` `+1.17 vs +1.27`),
+     confirming `Decoder.position = False` + `p=2` did not hurt decoder placement.
+  3. **Constant-LR AdamW noise floor is clear:** `60k–65k` validation std is `50×` higher than SF (`0.299` vs `0.006`),
+     causing occasional large spikes (including step `65,000`: `5.269`, `sM = 4.47`, `gather_span = 35.6`,
+     `grad_image_l2_renderer = 0.052` vs `0.0049` on `s4`), and preventing fine buckets (`c512`, `lossless`) from settling.
+  4. **Next candidates:** (a) **WSD cooldown (`65k → 75k`, cosine decay `1.68e-4 → 1.68e-5`)** from `s5-combo-s2987` to
+     collapse the constant-LR noise floor and recover `c512`/`lossless` while keeping the `c128` basin; (b) **factor
+     disentanglement** (`p=1` vs `p=2`, `position=False`) under AdamW + cooldown.
 
 ## Planned (not pre-registered yet)
 
