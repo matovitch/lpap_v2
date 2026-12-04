@@ -964,6 +964,86 @@ descending faster than `s4`: `4.526 → 4.347` from `45k–50k` to `60k–65k` v
      collapse the constant-LR noise floor and recover `c512`/`lossless` while keeping the `c128` basin; (b) **factor
      disentanglement** (`p=1` vs `p=2`, `position=False`) under AdamW + cooldown.
 
+- **65k → 82.4k continuation (`s5-combo-100k`, 2026-12-04, interrupted at step `82,438`):** Resumed `s5-combo-s2987`
+  toward 100k, reaching a new best **`valA = 4.226e-3` at step `76,500`** (`9.44 / 5.16 / 2.01 / 0.28`), then
+  oscillating between `4.32` and `4.79e-3` under constant-LR AdamW. Cleanly interrupted at step `82,438` (uploaded to
+  HF) to pivot to S6.
+
+---
+
+## S6: Signal normalization + normal Stage-1 prior + per-pair $R_c$ restorers
+
+**Motivation:** Three orthogonal simplifications/upgrades bundled to test combined upside before factor ablation:
+1. **Auto train-split signal normalization (`model.normalize = True`):** standardizes pixels by fixed train-split
+   statistics ($\mu = 0.465553$, $\sigma = 0.251931$, $\sigma^2 = 0.0634692$; gallery denormalizes via
+   $\mu + \sigma \hat{x}$). Exact apples-to-apples raw `[0, 1]` MSE conversion is `raw_MSE = normalized_MSE × 0.0634692`.
+2. **Simple `N(0, 1)` Stage-1 prior (`prior.kind = "normal"`):** replaces the heavy-tailed lognormal prior after local
+   amplitude analysis of `s5-combo` @ 63.5k showed Gaussian-like bulk/tails without extreme outliers.
+3. **Per-pair 2-step `FlowField` restorers $R_c$ (`restorer_steps = 2`):** one zero-initialized 2-step residual
+   `FlowField` per lossy pair (`c128_k16`, `c256_k24`, `c512_k32`) placed between soft-scatter output and the shared
+   renderer (lossless bypasses $R_c$). Trained **purely end-to-end via `image_l2`** (`restorer_energy_l2` kept as a
+   detached diagnostic only; the temporary `restorer_energy_weight` knob was removed in `54e151c` to avoid any side
+   supervision shortcut relative to exact LPAP).
+
+### Matched Stage 1–4 Teachers (`norm-normal`, 2026-12-04, molab RTX PRO 6000, commit `23fcfd2`)
+
+All 7 teachers uploaded to `matovitch/lpap-v2-runs` under collision-free `*-norm-normal-*` names:
+- **Stage 1 (`flow-norm-normal`, 20k steps, `best.pt = step 20,000`):** `round_trip_l2_4 = 0.00150` normalized →
+  **`9.5e-5` raw `[0, 1]` MSE** (**4.6× better** than legacy `flow`'s `4.35e-4`); `round_trip_l2_16 = 0.00828`
+  (`5.25e-4` raw); `energy_mean = +0.013`, `energy_std = 0.695`, `energy_top10 = 0.356` (prior `0.000 / 0.999 / 0.438`).
+- **Stage 2 (in-memory fp16 bank, 1,331,148 images):** `energy_mean = +0.0165`, `energy_std = 0.700`,
+  `energy_top10 = 0.353`, `energy_abs_max = 4.29` (vs legacy `6.88`), `round_trip_l2 = 0.00144` (**`9.1e-5` raw MSE**,
+  **4.8× better** than legacy bank's `4.37e-4`).
+- **Stage 3 (`surrogate-norm-normal-ce2-{c128_k16,c256_k24,c512_k32}`, $p=2$):**
+  `surrogate_ce = 0.3994 / 0.3633 / 0.1882`, `acc = 0.8440 / 0.8534 / 0.8975`, `w_acc = 0.8580 / 0.8746 / 0.9266`.
+- **Stage 4 (`decoder-norm-normal-raw-nopos-ce2-{c128_k16,c256_k24,c512_k32}`, `rms=off, pos=off, p=2`):**
+  `probe_ce = 1.3984 / 0.7353 / 0.2528`, `acc = 0.4519 / 0.6415 / 0.8392`, `w_acc = 0.4658 / 0.6625 / 0.8583`.
+
+### `s6-norm-normal-rc2-s2987` 15k Results (2026-12-04, molab RTX PRO 6000, commit `23fcfd2`)
+
+Same optimizer and recipe as `s5-combo-s2987` (constant-LR AdamW `1.68e-4`, `decoder.rms_eps=None`,
+`decoder.position=False`, `ce_weight_power=2.0`, seed `2987`), plus `normalize=True`, `prior.kind="normal"`, and
+`restorer_steps=2`. Completed 15,000 steps (~1.6 h) and auto-shut down cleanly.
+
+**Validation trajectory (`valA` converted to exact raw `[0, 1]` MSE ×1e-3 via `× 0.0634692`, seed `2987`):**
+
+| Step | `s6-norm-normal-rc2` (raw eq) | `s5-combo` (raw) | `s4-soft-decrms-off` (raw) | S6 vs S5 | `s6` (`c128 / c256 / c512 / ll`) | `R_c L2` | `sMass` | `area / span` |
+|---:|---:|---:|---:|---:|---|---:|---:|---:|
+| 500 | 14.162 | 13.928 | 13.327 | +1.7% | `31.30 / 17.96 / 6.62 / 0.76` | 0.1644 | 0.25 | 5.0 / 7.4 |
+| 2,000 | **7.711** | 8.201 | 9.777 | −6.0% | `16.89 / 9.58 / 3.63 / 0.74` | 0.0655 | 1.96 | 27.0 / 13.3 |
+| 4,000 | **6.229** | 6.898 | 7.669 | −9.7% | `14.14 / 7.83 / 2.59 / 0.35` | 0.0584 | 2.49 | 27.7 / 11.3 |
+| 7,500 | **5.561** | 6.051 | 6.417 | −8.1% | `12.74 / 6.83 / 2.33 / 0.36` | 0.0463 | 1.91 | 28.5 / 11.2 |
+| 10,000 | **5.279** | 5.726 | 5.985 | −7.8% | `12.02 / 6.60 / 2.28 / 0.21` | 0.0480 | 4.70 | 28.9 / 11.4 |
+| 13,500 | **5.015** | 6.005 | 5.610 | −16.5% | `11.33 / 6.24 / 2.18 / 0.30` | 0.0390 | 0.13 | — |
+| 14,500 | **4.997** | 5.444 | 5.537 | −8.2% | `11.32 / 6.27 / 2.17 / 0.23` | 0.0437 | 5.82 | 30.5 / 12.8 |
+| **15,000 (best)** | **4.904** (`0.07726` norm) | 5.441 | 5.505 | **−9.9%** | **`11.14 / 6.10 / 2.12 / 0.26`** | **0.0401** | 3.90 | **25.5 / 10.7** |
+
+- **Per-pair delta at step 15,000 vs S5 (vs S4):** `c128_k16` **−8.0%** (−13.8%), `c256_k24` **−10.0%** (−9.4%),
+  `c512_k32` **−13.6%** (+2.2%), `lossless` **−39.2%** (−12.9%). S5 did not cross `4.904e-3` until **step 30,000**
+  (`4.859e-3`), so S6 reached S5's 30k quality in half the steps.
+- **Diagnostics at step 15,000:**
+  - **Higher decoder accuracy:** `pAcc = 0.7289 / 0.8148 / 0.9019` (`pWAcc = 0.8199 / 0.8980 / 0.9526`) vs S5
+    `0.6853 / 0.7692 / 0.8782` (`0.7922 / 0.8815 / 0.9490`).
+  - **Lower `kept_share` yet much lower MSE:** `0.8557 / 0.9410 / 0.9861` vs S5 `0.8908 / 0.9627 / 0.9932`, while
+    `restorer_energy_l2` fell from `0.1644` → `0.0401` (`0.0823 / 0.0306 / 0.0075`) purely from `image_l2` — $R_c$ is
+    reconstructing missing energy rather than forcing the encoder to cram all energy into fewer buckets.
+  - **Healthier support & footprints:** `usage_kl = 0.288` (vs S5 `0.343`, S4 `0.402`), `gather_area / span = 25.5 / 10.7`
+    (tighter than S5 `27.5 / 13.6`). Denormalized `gallery.png` is crisp across all pairs with no clipping artifacts.
+  - **Caveats to monitor:** (1) Constant-LR AdamW still oscillated in `10k–15k` (`sMass` bounced `0.13..14.41` with
+    `energy_mean +0.03..+0.38` and `valA` spikes up to `5.721` @ 11k); (2) normalized `image_l2` is `15.76×` larger
+    than raw `[0, 1]` MSE while `max_grad_norm = 1.0` stayed fixed, so gradient clipping fired on `10.3%` of steps
+    (`p50 = 0.505, p90 = 1.019`) vs `0.0%` in S5 (`p50 = 0.086, p90 = 0.141`).
+
+### S6b Pre-registration: `s6-norm-normal-rc2-sf-s2987` (Schedule-Free retry)
+
+- **Setup (`study_name = "s6-norm-normal-rc2-sf"`):** Exact same model, teachers (`*-norm-normal-*` already on HF),
+  seed (`2987`), `learning_rate = 1.68e-4`, `ce_weight_power = 2.0`, `restorer_steps = 2`, and 15,000-step rung as
+  `s6-norm-normal-rc2-s2987`, switching **only** `optimizer = "schedulefree"` (pure `image_l2` restorers, no
+  `restorer_energy_weight`).
+- **Hypothesis (H18):** Schedule-Free iterate averaging eliminates the `10k–15k` constant-LR `sMass`/`valA` oscillation
+  seen in S6 and settles fine pairs (`c512_k32`, `lossless`) further, matching or beating `4.904e-3` raw-equiv MSE at
+  15k with dramatically lower validation variance (making it the clean base for a longer run and factor ablations).
+
 ## Planned (not pre-registered yet)
 
 - **S3: encoder steps × exploration.** A 2 × 2 design: encoder 4 / 8 steps (renderer 4) × no exploration / the

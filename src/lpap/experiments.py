@@ -208,6 +208,28 @@ S6_NORM_NORMAL_RC2 = [
     ),
 ]
 
+# S6b: exact same normalized + normal-prior + 2-step per-pair restorer recipe as S6,
+# switched from constant-LR AdamW to Schedule-Free AdamW to smooth 10k-15k oscillation.
+S6_NORM_NORMAL_RC2_SF = [
+    _arm(
+        "s6",
+        "norm-normal-rc2-sf",
+        2987,
+        stop_at=15000,
+        optimizer="schedulefree",
+        lr=1.68e-4,
+        model_overrides={
+            "normalize": True,
+            "prior.kind": "normal",
+            "decoder.rms_eps": None,
+            "decoder.position": False,
+        },
+        ce_weight_power=2.0,
+        restorer_steps=2,
+        **{"run.budget_minutes": 300},
+    ),
+]
+
 STUDIES: dict[str, list[Arm]] = {
     "s2b-mixed": S2B_MIXED,
     "s3-decrms": S3_DECRMS,
@@ -220,4 +242,5 @@ STUDIES: dict[str, list[Arm]] = {
     "s5-combo-65k": S5_COMBO_65K,
     "s5-combo-100k": S5_COMBO_100K,
     "s6-norm-normal-rc2": S6_NORM_NORMAL_RC2,
+    "s6-norm-normal-rc2-sf": S6_NORM_NORMAL_RC2_SF,
 }
