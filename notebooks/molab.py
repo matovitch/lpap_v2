@@ -35,7 +35,7 @@ def install():
     import subprocess
     import sys
 
-    LPAP_GIT_REF = "main"
+    LPAP_GIT_REF = "s8-anchor-extend"
     _source = f"git+https://github.com/matovitch/lpap_v2@{LPAP_GIT_REF}"
     if importlib.util.find_spec("lpap") is None:
         subprocess.run([sys.executable, "-m", "pip", "install", "-q", _source], check=True)
@@ -542,7 +542,7 @@ def ae_train(ae_button, ae_cfg, ae_stage, geometries, image_set, mo, progress_vi
 def study_config(mo):
     from lpap import experiments
 
-    study_name = "s7-anchor-cooldown"
+    study_name = "s8-anchor-long"
     study_arms = experiments.STUDIES[study_name]
     study_shutdown = mo.ui.checkbox(value=False, label="Shut down marimo session when study finishes")
     study_button = mo.ui.run_button(label=f"Run study {study_name}")

@@ -8,6 +8,7 @@ disagree remotely. Locally the same layout lives under ``<root>/runs``.
 from __future__ import annotations
 
 import os
+import shutil
 from pathlib import Path
 
 from huggingface_hub import CommitOperationAdd, HfApi
@@ -42,6 +43,31 @@ class ArtifactStore:
         except (EntryNotFoundError, RepositoryNotFoundError):
             return None
         return Path(downloaded)
+
+    def fork(self, parent: str, child: str, filenames: list[str]) -> list[str]:
+        """Copy ``parent`` artifacts (``"<run>[@<revision>]"``) into run ``child``; returns the files copied.
+
+        The revision pins an HF commit (e.g. a pre-cooldown checkpoint); local stores ignore it.
+        """
+        run, _, revision = parent.partition("@")
+        target = self.run_dir(child)
+        target.mkdir(parents=True, exist_ok=True)
+        copied = []
+        for name in filenames:
+            if self.remote:
+                try:
+                    source = self.api.hf_hub_download(
+                        self.repo_id, f"{run}/{name}", revision=revision or None, cache_dir=self.root / "hf_cache"
+                    )
+                except (EntryNotFoundError, RepositoryNotFoundError):
+                    continue
+            else:
+                source = self.local(run, name)
+                if not source.is_file():
+                    continue
+            shutil.copyfile(source, target / name)
+            copied.append(name)
+        return copied
 
     def push(self, run: str, filenames: list[str], message: str) -> bool:
         """Upload ``filenames`` of ``run`` in one commit. ``False`` when local only."""

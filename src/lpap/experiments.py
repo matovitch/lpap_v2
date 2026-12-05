@@ -347,6 +347,32 @@ S7_ANCHOR_COOLDOWN = [
     ),
 ]
 
+# S8 longer WSD: branch s8-anchor-long-s2987 from the pre-cooldown s7-anchor-s2987 @ 65k (HF commit 848626df),
+# extend the constant-LR plateau to 105k, then cosine 105k → 135k down to 1.68e-6 (min_lr_ratio 0.01).
+# +70k steps ≈ 7.4h on RTX PRO 6000 (2.5k steps ≈ 15.9 min). The parent run stays untouched.
+S8_ANCHOR_LONG = [
+    _arm(
+        "s8",
+        "anchor-long",
+        2987,
+        stop_at=135000,
+        optimizer="adamw",
+        lr=1.68e-4,
+        model_overrides={
+            "normalize": True,
+            "prior.kind": "normal",
+            "decoder.rms_eps": None,
+            "decoder.position": False,
+        },
+        decay_start_step=105000,
+        min_lr_ratio=0.01,
+        ce_weight_power=2.0,
+        restorer_steps=2,
+        energy_mean="image",
+        **{"run.budget_minutes": 540, "run.parent": "s7-anchor-s2987@848626df875f168fd1613595b594c3fcb6feabbc"},
+    ),
+]
+
 STUDIES: dict[str, list[Arm]] = {
     "s2b-mixed": S2B_MIXED,
     "s3-decrms": S3_DECRMS,
@@ -364,4 +390,5 @@ STUDIES: dict[str, list[Arm]] = {
     "s7-dc-control": S7_DC_CONTROL,
     "s7-anchor-65k": S7_ANCHOR_65K,
     "s7-anchor-cooldown": S7_ANCHOR_COOLDOWN,
+    "s8-anchor-long": S8_ANCHOR_LONG,
 }

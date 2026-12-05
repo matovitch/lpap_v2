@@ -40,6 +40,8 @@ class RunConfig:
     upload_every: int
     # Pause point (successive halving): stop here but keep the ``steps`` LR schedule; raise it to resume.
     stop_at: int | None = None
+    # Git-like branch: "<run>@<hf revision>" seeds a fresh run from the parent's artifacts at that commit.
+    parent: str | None = None
 
     @property
     def target(self) -> int:
@@ -92,6 +94,11 @@ def run(
     started = time.monotonic()
     step, best = 0, math.inf
     last_path = store.fetch(run, LAST)
+    if last_path is None and run_config.parent is not None:
+        store.fork(run_config.parent, run, [LAST, BEST, LOG, GALLERY])
+        last_path = store.fetch(run, LAST)
+        if last_path is None:
+            raise FileNotFoundError(f"parent {run_config.parent!r} has no {LAST}")
     if last_path is not None:
         state = checkpoint.load(last_path)
         task.load_state_dict(state["task"])

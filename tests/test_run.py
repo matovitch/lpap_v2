@@ -174,3 +174,21 @@ def test_loss_curve_svg_handles_empty_single_log_and_linear():
 
     linear_svg = loss_curve_svg([(1, -0.5), (2, 0.2)], [(2, 0.1)], metric="obj", best_step=2, best_value=0.1)
     assert "(log)" not in linear_svg and "best 0.1 @ 2" in linear_svg
+
+
+def test_parent_forks_a_child_run_from_its_checkpoint(tmp_path):
+    store = ArtifactStore(tmp_path, None)
+    run(CountingTask(), run="p", config={}, run_config=config(steps=10), store=store)
+    task = CountingTask()
+    child = run(task, run="c", config={}, run_config=config(steps=15, parent="p@ignored"), store=store)
+    assert (child.step, child.reason) == (15, "target")
+    assert float(task.weight) == 15.0 and task.steps == 5
+    assert checkpoint.load(store.local("p", LAST))["step"] == 10
+    steps = [step for step, _ in read_series(store.local("c", LOG), "train", "loss")]
+    assert steps == list(range(1, 16))
+
+
+def test_missing_parent_fails(tmp_path):
+    store = ArtifactStore(tmp_path, None)
+    with pytest.raises(FileNotFoundError):
+        run(CountingTask(), run="c", config={}, run_config=config(parent="nope"), store=store)

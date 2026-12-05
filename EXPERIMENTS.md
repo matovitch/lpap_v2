@@ -1295,6 +1295,19 @@ and `gallery.png` to `matovitch/lpap-v2-runs/s7-anchor-s2987`, and auto-shut dow
   4. **Still gently descending at 85k** (`3.846 → 3.836 → 3.832` at `lr = 1.68e-5`), suggesting a longer plateau or
      slower tail to `min_lr_ratio = 0.01` has even a bit more headroom when we resume future architecture/scaling work.
 
+### `s8-anchor-long` Longer WSD branch (pre-registered 2026-12-05)
+
+- **Setup (`study_name = "s8-anchor-long"`, branch `s8-anchor-extend`):** New child run `s8-anchor-long-s2987` forked
+  (`run.parent = "s7-anchor-s2987@848626df"`, the HF commit holding the pre-cooldown `last.pt` @65k, `best.pt` @62k
+  and the log) so the `s7-anchor-s2987` record stays untouched. Same recipe as S7 anchor; constant LR `1.68e-4`
+  plateau extended `65k → 105k`, then cosine `105k → 135k` down to `1.68e-6` (`min_lr_ratio = 0.01`). +70k steps,
+  ~7.4h on RTX PRO 6000 (`budget_minutes = 540`), `study_shutdown` armed.
+- **Hypothesis (H22):** The 65k plateau was still discovering better representations (5k medians falling ~0.1e-3 per
+  5k) and the 85k tail was still descending at `1.68e-5`. A 40k-longer plateau plus a 30k cooldown to a 10× lower
+  floor converts that headroom: target `valA < 3.832e-3` (success), stretch `< 3.70e-3`, with `BEST ≈ LAST`.
+- **Success criterion:** best `valA` of `s8-anchor-long-s2987` below `3.832e-3` (the `s7-anchor-cooldown` record).
+  Watch `energy_std` drift during the 65k–105k plateau (it rose `1.35 → 1.67` by 65k) and late full-LR bumps.
+
 ## Planned (not pre-registered yet)
 
 - **S3: encoder steps × exploration.** A 2 × 2 design: encoder 4 / 8 steps (renderer 4) × no exploration / the
