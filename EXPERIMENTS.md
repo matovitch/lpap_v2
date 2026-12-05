@@ -1252,6 +1252,16 @@ Completed **65,000 / 65,000 steps** cleanly in one session (`00:51 → ~06:00`),
      (`4.144`) before finishing at `4.463` (@65k). Ideal setup for a WSD cosine cooldown (`1.68e-4 → 1.68e-5`) to
      settle the remaining full-LR noise below `4.0e-3`.
 
+### `s7-anchor-cooldown` WSD Cosine Cooldown (pre-registered 2026-12-05)
+
+- **Setup (`study_name = "s7-anchor-cooldown"`):** Resume `s7-anchor-s2987` in-place from step `65,000 → 85,000`
+  (+20k steps, ~2.1h on fresh RTX PRO 6000, `budget_minutes = 240`, `decay_start_step = 65000`, `min_lr_ratio = 0.1`,
+  smooth cosine `1.68e-4 → 1.68e-5`, `energy_mean = "image"`). Pre-cooldown `last.pt` (@65k) and `best.pt` (@62k,
+  `4.104e-3`) remain preserved in HF commit history.
+- **Hypothesis (H21):** Annealing AdamW's step size smoothly from `1.68e-4` to `1.68e-5` over `65k → 85k` removes the
+  full-LR validation jitter (`sd ~ 0.10–0.30` and late-stage `span` excursions), brings `last` close to `best`, and
+  pushes `valA` below **`4.0e-3`** (raw `[0, 1]` MSE) across all compression tiers.
+
 ## Planned (not pre-registered yet)
 
 - **S3: encoder steps × exploration.** A 2 × 2 design: encoder 4 / 8 steps (renderer 4) × no exploration / the

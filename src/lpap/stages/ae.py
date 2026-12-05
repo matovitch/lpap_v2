@@ -95,6 +95,7 @@ class AEStageConfig:
     optimizer: str
     learning_rate: float
     warmup_steps: int
+    decay_start_step: int | None  # None: decay from warmup_steps; int: WSD plateau until decay_start_step
     min_lr_ratio: float
     max_grad_norm: float
     compile: bool
@@ -139,6 +140,8 @@ class AETask:
         store: ArtifactStore,
     ) -> None:
         self.config = config
+        if config.decay_start_step is not None and config.decay_start_step < 0:
+            raise ValueError(f"decay_start_step must be non-negative, got {config.decay_start_step}")
         if config.restorer_steps is not None and config.restorer_steps < 0:
             raise ValueError(f"restorer_steps must be non-negative, got {config.restorer_steps}")
         if config.energy_mean not in ENERGY_MEANS:

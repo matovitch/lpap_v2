@@ -67,14 +67,19 @@ class FlowStageConfig:
 
 
 def learning_rate(config: Any, step: int) -> float:
-    """Linear warmup, then cosine down to ``min_lr_ratio`` at the step target.
+    """Linear warmup, optional constant plateau until ``decay_start_step``, then cosine to ``min_lr_ratio``.
 
-    ``config``: any stage config with ``learning_rate``, ``warmup_steps``, ``min_lr_ratio`` and ``run.steps``.
+    ``config``: any stage config with ``learning_rate``, ``warmup_steps``, ``min_lr_ratio`` and ``run.steps``
+    (plus optional ``decay_start_step`` for Warmup-Stable-Decay cooldown).
     """
     if step < config.warmup_steps:
         return config.learning_rate * (step + 1) / config.warmup_steps
-    span = max(config.run.steps - config.warmup_steps, 1)
-    progress = min((step - config.warmup_steps) / span, 1.0)
+    decay_start = getattr(config, "decay_start_step", None)
+    start = config.warmup_steps if decay_start is None else max(config.warmup_steps, decay_start)
+    if step < start:
+        return config.learning_rate
+    span = max(config.run.steps - start, 1)
+    progress = min((step - start) / span, 1.0)
     ratio = config.min_lr_ratio + (1.0 - config.min_lr_ratio) * 0.5 * (1.0 + math.cos(math.pi * progress))
     return config.learning_rate * ratio
 

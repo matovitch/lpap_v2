@@ -4,6 +4,7 @@ batch_size = 64
 optimizer = "schedulefree"   # "schedulefree" (anytime, Defazio et al. 2024) or "adamw" (cosine to run.steps)
 learning_rate = 1.68e-4
 warmup_steps = 500
+# decay_start_step = 65000   # omitted: decay from warmup_steps; int: WSD plateau then cosine cooldown
 min_lr_ratio = 0.1           # adamw cosine floor only
 max_grad_norm = 1.0
 compile = true

@@ -231,6 +231,30 @@ def test_adamw_constant_lr_after_warmup():
     assert learning_rate(cfg, 15000) == pytest.approx(1.68e-4)
 
 
+def test_adamw_wsd_cosine_cooldown():
+    from lpap.stages.flow import learning_rate
+
+    cfg = load(
+        ae.AEStageConfig,
+        "ae",
+        {
+            "optimizer": "adamw",
+            "learning_rate": 1.68e-4,
+            "warmup_steps": 500,
+            "decay_start_step": 65000,
+            "min_lr_ratio": 0.1,
+            "run.steps": 85000,
+        },
+    )
+    assert learning_rate(cfg, 0) == pytest.approx(1.68e-4 / 500)
+    assert learning_rate(cfg, 500) == pytest.approx(1.68e-4)
+    assert learning_rate(cfg, 64999) == pytest.approx(1.68e-4)
+    assert learning_rate(cfg, 65000) == pytest.approx(1.68e-4)
+    assert learning_rate(cfg, 75000) == pytest.approx(1.68e-4 * 0.55)
+    assert learning_rate(cfg, 85000) == pytest.approx(1.68e-4 * 0.1)
+    assert learning_rate(cfg, 90000) == pytest.approx(1.68e-4 * 0.1)
+
+
 def test_registered_studies_load_cleanly():
     from lpap import experiments
 

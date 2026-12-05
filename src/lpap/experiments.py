@@ -322,6 +322,31 @@ S7_ANCHOR_65K = [
     ),
 ]
 
+# S7 anchor WSD cosine cooldown: resume s7-anchor-s2987 from 65k → 85k (+20k steps, ~2.1h on RTX PRO 6000)
+# with smooth cosine decay 1.68e-4 → 1.68e-5 starting continuously at step 65,000.
+S7_ANCHOR_COOLDOWN = [
+    _arm(
+        "s7",
+        "anchor",
+        2987,
+        stop_at=85000,
+        optimizer="adamw",
+        lr=1.68e-4,
+        model_overrides={
+            "normalize": True,
+            "prior.kind": "normal",
+            "decoder.rms_eps": None,
+            "decoder.position": False,
+        },
+        decay_start_step=65000,
+        min_lr_ratio=0.1,
+        ce_weight_power=2.0,
+        restorer_steps=2,
+        energy_mean="image",
+        **{"run.budget_minutes": 240},
+    ),
+]
+
 STUDIES: dict[str, list[Arm]] = {
     "s2b-mixed": S2B_MIXED,
     "s3-decrms": S3_DECRMS,
@@ -338,4 +363,5 @@ STUDIES: dict[str, list[Arm]] = {
     "s6-norm-normal-rc2-65k": S6_NORM_NORMAL_RC2_65K,
     "s7-dc-control": S7_DC_CONTROL,
     "s7-anchor-65k": S7_ANCHOR_65K,
+    "s7-anchor-cooldown": S7_ANCHOR_COOLDOWN,
 }
