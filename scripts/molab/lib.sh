@@ -1,8 +1,9 @@
 # Shared helpers for the molab pairing scripts. Source, do not execute.
 #
 # Env: MOLAB_URL, MOLAB_TOKEN (or MARIMO_TOKEN)
-#      MARIMO_PAIR_SCRIPTS  marimo-pair scripts dir (default ~/.cursor/skills/marimo-pair/scripts;
-#                           install with: npx skills add marimo-team/marimo-pair)
+#      MARIMO_PAIR_SCRIPTS  optional legacy execute-code.sh scripts dir
+#      MOLAB_SESSION        optional exact live session ID
+#      MOLAB_FILE           optional remote notebook file key for session resolution
 #      LPAP_REMOTE_ROOT     run root on the molab box (default /tmp/lpap)
 
 MOLAB_TOKEN="${MOLAB_TOKEN:-${MARIMO_TOKEN:-}}"

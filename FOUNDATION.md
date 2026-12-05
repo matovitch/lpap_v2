@@ -549,8 +549,12 @@ Notes:
   as the energy bank stays in memory and is recomputed each session.
 - **Logs:** SQLite per run (v3 format idea), uploaded with the checkpoint.
 - **Notifications:** Pushover at the end of a run (target, budget or interrupt).
-- **Agent:** free to pair and act by default; guidelines get tightened only
-  if a problem shows up.
+- **Agent:** use the installed `marimo-pair` Copilot skill and
+  `marimo._code_mode` for live notebook pairing. Prefer the native
+  `pixi run marimo pair` CLI and repository wrappers (`scripts/molab/sync.sh`
+  pushes local `notebooks/molab.py` edits via Code Mode) over patching the
+  remote notebook file directly. The agent is otherwise free to pair and act by
+  default; guidelines get tightened only if a problem shows up.
 
 ## 8. Repo layout and engineering rules
 

@@ -22,7 +22,7 @@ module contracts, gradient routing, losses and training stages.
 | `src/lpap/stages/` | one module per training stage (flow so far) |
 | `src/lpap/configs/` | packaged TOML configs |
 | `notebooks/molab.py` | the single marimo notebook |
-| `scripts/molab/` | pairing helpers: `exec.sh`, `press.sh`, `status.sh`, `inject-secrets.sh`, `sync.sh` (push `notebooks/molab.py` cell edits; `--reinstall` lpap via the install cell; `--hot [cell ...]` reinstall in-kernel, keeping the in-memory bank) |
+| `scripts/molab/` | pairing helpers: `exec.sh`, `toast.sh`, `press.sh`, `status.sh`, `inject-secrets.sh`, `sync.sh` (push `notebooks/molab.py` cell edits; `--reinstall` lpap via the install cell; `--hot [cell ...]` reinstall in-kernel, keeping the in-memory bank) |
 | `scripts/review.py` | pull run logs and galleries from the HF repo, compare runs |
 
 ## Usage
@@ -40,7 +40,13 @@ are no background processes (see FOUNDATION §7).
 ## molab
 
 1. Open `notebooks/molab.py` on molab with a GPU runtime and pair
-   (`MOLAB_URL`, `MOLAB_TOKEN`; marimo-pair skill installed on the host).
+   (`MOLAB_URL`, `MOLAB_TOKEN`; the `marimo-pair` Copilot skill is installed
+   under `~/.copilot/skills/marimo-pair`). Use the skill to inspect live state
+   and edit/run cells through `marimo._code_mode`; do not patch the remote
+   notebook file directly.
+   With the project environment, native discovery is
+   `pixi run marimo pair notebook list --url "$MOLAB_URL" --token-file <token-file>`;
+   `scripts/molab/*.sh` handle the token from `MOLAB_TOKEN` for repository work.
 2. `scripts/molab/inject-secrets.sh` exports `secrets.toml` (copy of
    `secrets.toml.example`) into the kernel: `HF_TOKEN` (write access to the
    artifacts repo of `src/lpap/configs/storage.toml`), `PUSHOVER_*`.

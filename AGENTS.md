@@ -28,9 +28,15 @@
   cell, detached subprocesses). The account has been banned for it before.
   All training runs in a visible notebook cell with a step target and a
   wall-clock budget (`budget_minutes` well under 12h, fresh session per long run).
-- `marimo-pair` is **not** a Copilot skill (do not invoke the `skill` tool for it).
-  Its runner lives at `~/.cursor/skills/marimo-pair/scripts/execute-code.sh` and
-  is wrapped by `scripts/molab/*.sh`.
+- `marimo-pair` is a personal Copilot skill at `~/.copilot/skills/marimo-pair/SKILL.md`.
+  Use it for pairing and live kernel work. Do not patch the **remote** notebook
+  file directly; edit local git-tracked `notebooks/molab.py` and push changes to
+  the live runtime through `scripts/molab/sync.sh` (which uses `marimo._code_mode`).
+- The host pairing scripts prefer the native `pixi run marimo pair execute`
+  CLI (the project's Marimo 0.25.1 build) and use the deprecated
+  `execute-code.sh` only as a compatibility fallback. Note that Marimo 0.25.1
+  uses `marimo pair notebook list` and `marimo pair execute --file/--session -c/--code-file`
+  (not the newer `--notebook`/`--code`/`marimo pair list` flags shown in `SKILL.md`).
 - Pairing scripts (export `MOLAB_URL` and `MOLAB_TOKEN` first):
   - `scripts/molab/toast.sh [title] <description>` — send a toast. Note marimo's
     signature is `mo.status.toast(title: str, description: str = "", kind=None)`:
