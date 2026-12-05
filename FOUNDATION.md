@@ -548,7 +548,7 @@ Notes:
   in `/tmp/lpap` (scratch), runs persist on the HF repo, and derived data such
   as the energy bank stays in memory and is recomputed each session.
 - **Logs:** SQLite per run (v3 format idea), uploaded with the checkpoint.
-- **Notifications:** Pushover at the end of a run (target, budget or interrupt).
+- **Notifications:** tocsin at the end of a run (target, budget or interrupt): Pushover and an optional webhook.
 - **Agent:** use the installed `marimo-pair` Copilot skill and
   `marimo._code_mode` for live notebook pairing. Prefer the native
   `pixi run marimo pair` CLI and repository wrappers (`scripts/molab/sync.sh`

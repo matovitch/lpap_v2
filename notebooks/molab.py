@@ -73,7 +73,7 @@ def session(os):
         "device": torch.cuda.get_device_name() if device.type == "cuda" else "cpu",
         "root": str(root),
         "artifacts": storage.artifacts_repo if store.remote else "local only (no HF_TOKEN)",
-        "pushover": notify_enabled(),
+        "tocsin": notify_enabled(),
         "pairs": list(geometries),
     }
     environment

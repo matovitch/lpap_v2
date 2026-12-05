@@ -47,7 +47,7 @@
   - `scripts/molab/inject-secrets.sh` — export `secrets.toml` into kernel env (no files on molab).
   - `scripts/molab/sync.sh [--reinstall | --hot [cell ...]]` — push changed cells from `notebooks/molab.py`.
   - `scripts/molab/press.sh <element> [json_value] [cell_name]` — click a UI button like a human.
-  - `scripts/molab/status.sh [--json]` — file-API heartbeat, safe while training. Prefer Pushover over polling.
+  - `scripts/molab/status.sh [--json]` — file-API heartbeat, safe while training. Prefer a tocsin notification over polling.
 - Keep big files out of `/marimo`: run root and data in `/tmp/lpap`, persistence on HF, derived data in memory.
 
 ## Verified schemas (avoid ad-hoc probe errors)

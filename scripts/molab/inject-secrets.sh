@@ -10,7 +10,9 @@ import base64, json, sys, tomllib
 data = tomllib.load(open(sys.argv[1], "rb"))
 pairs = {"HF_TOKEN": data.get("huggingface", {}).get("token"),
          "PUSHOVER_TOKEN": data.get("pushover", {}).get("token"),
-         "PUSHOVER_USER": data.get("pushover", {}).get("user")}
+         "PUSHOVER_USER": data.get("pushover", {}).get("user"),
+         "TOCSIN_WEBHOOK_URL": data.get("webhook", {}).get("url"),
+         "TOCSIN_WEBHOOK_SECRET": data.get("webhook", {}).get("secret")}
 env = {key: value.strip() for key, value in pairs.items() if value and value.strip()}
 print(base64.b64encode(json.dumps(env).encode()).decode())
 PY

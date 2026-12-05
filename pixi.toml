@@ -1,7 +1,15 @@
 [workspace]
 name = "lpap"
-channels = ["conda-forge"]
+channels = ["conda-forge", "https://prefix.dev/matovitch/tocsin"]
 platforms = ["linux-64"]
+
+# Custom channel has no default conda↔PyPI map. Map tocsin and override the
+# git URL in pyproject.toml so pixi uses the conda package instead of a second copy.
+[workspace.conda-pypi-map]
+"https://prefix.dev/matovitch/tocsin/" = { mapping = { tocsin = "tocsin" }, same-name-heuristic = true }
+
+[pypi-options.dependency-overrides]
+tocsin = "==0.1.0"
 
 [system-requirements]
 cuda = "12.0"
@@ -26,6 +34,7 @@ cuda-driver-dev = ">=12.9,<13"
 cuda-cudart-dev = ">=12.9,<13"
 cuda-nvcc = ">=12.9,<13"
 matplotlib = ">=3.11.2,<4"
+tocsin = ">=0.1.0,<0.2"
 
 [pypi-dependencies]
 lpap = { path = ".", editable = true }
