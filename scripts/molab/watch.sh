@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Wait (locally) until molab run LAST_RUN stops running, or the heartbeat goes stale.
-# Sends one Pushover message from secrets.toml, then exits. Read-only on molab (file API).
+# Sends one tocsin notification from secrets.toml, then exits. Read-only on molab (file API).
 # Usage: MOLAB_URL=... MOLAB_TOKEN=... watch.sh LAST_RUN [poll_seconds] [stale_seconds]
 set -uo pipefail
 last_run=${1:?last run name}
@@ -10,17 +10,8 @@ here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
 
 notify() {
-    python3 - "$1" "$2" "$root/secrets.toml" <<'EOF'
-import sys, tomllib, urllib.parse, urllib.request
-title, message, path = sys.argv[1:]
-try:
-    push = tomllib.load(open(path, "rb")).get("pushover", {})
-    data = urllib.parse.urlencode({"token": push["token"], "user": push["user"],
-                                   "title": title, "message": message}).encode()
-    urllib.request.urlopen("https://api.pushover.net/1/messages.json", data=data, timeout=20)
-except Exception as error:
-    print(f"pushover failed: {error}", file=sys.stderr)
-EOF
+    (cd "$root" && pixi run -q python -m tocsin "$1" "$2" -c "$root/secrets.toml") \
+        || echo "tocsin failed" >&2
 }
 
 misses=0

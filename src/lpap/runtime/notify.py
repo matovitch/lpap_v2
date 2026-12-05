@@ -1,34 +1,23 @@
-"""Pushover notifications. Silent no-op without credentials."""
+"""Notifications via tocsin. Silent no-op without credentials."""
 
 from __future__ import annotations
 
-import json
-import os
-import urllib.parse
-import urllib.request
+import tocsin
 
-PUSHOVER_URL = "https://api.pushover.net/1/messages.json"
+SOURCE = "lpap"
+
+
+def _client() -> tocsin.Tocsin:
+    # from_env, not load(): training secrets live in the process environment
+    # (inject-secrets.sh), and load() would pick up a local secrets.toml during tests.
+    return tocsin.Tocsin.from_env(source=SOURCE)
 
 
 def enabled() -> bool:
-    return bool(os.environ.get("PUSHOVER_TOKEN") and os.environ.get("PUSHOVER_USER"))
+    return bool(_client().backends)
 
 
 def send(title: str, message: str, *, priority: int = 0) -> bool:
-    """Return ``True`` when the message was accepted. Never raises."""
-    if not enabled():
-        return False
-    payload = urllib.parse.urlencode(
-        {
-            "token": os.environ["PUSHOVER_TOKEN"],
-            "user": os.environ["PUSHOVER_USER"],
-            "title": title,
-            "message": message,
-            "priority": str(priority),
-        }
-    ).encode()
-    try:
-        with urllib.request.urlopen(PUSHOVER_URL, data=payload, timeout=20) as response:
-            return json.loads(response.read()).get("status") == 1
-    except Exception:
-        return False
+    """Return ``True`` when at least one backend accepted the message. Never raises."""
+    results = _client().send(title, message, priority=priority)
+    return bool(results) and results.ok
