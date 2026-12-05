@@ -1262,6 +1262,39 @@ Completed **65,000 / 65,000 steps** cleanly in one session (`00:51 → ~06:00`),
   full-LR validation jitter (`sd ~ 0.10–0.30` and late-stage `span` excursions), brings `last` close to `best`, and
   pushes `valA` below **`4.0e-3`** (raw `[0, 1]` MSE) across all compression tiers.
 
+#### `s7-anchor-cooldown` Results (2026-12-05, fresh RTX PRO 6000, commit `7929de3`)
+
+Completed **85,000 / 85,000 steps** cleanly in ~2.1h (`09:10 → 11:20 CET`), uploaded `best.pt`, `last.pt`, `log.sqlite`,
+and `gallery.png` to `matovitch/lpap-v2-runs/s7-anchor-s2987`, and auto-shut down.
+
+**Before vs After Cooldown (`valA`, raw `[0, 1]` MSE ×1e-3, seed `2987`):**
+
+| Checkpoint | Step | `valA` | `c128` (8×) | `c256` (4×) | `c512` (2×) | `lossless` | `pAcc128` | `sAcc128` | `kept128` | `e_std` | `RcL2/e_std²` |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| Pre-cooldown best (`s7-anchor` 65k) | 62,000 | 4.104 | 9.25 | 5.09 | 1.87 | 0.20 | 0.826 | 0.932 | 0.888 | 1.578 | 0.0418 |
+| **Post-cooldown BEST == LAST** | **85,000** | **3.832** | **8.79** | **4.75** | **1.65** | **0.14** | **0.846** | **0.960** | **0.911** | 1.748 | **0.0354** |
+| **Delta** | +20k | **-6.6%** | **-5.0%** | **-6.7%** | **-11.8%** | **-30.0%** | +2.0 pp | +2.8 pp | +2.3 pp | +0.170 | **-15.3%** |
+
+**5k window convergence (`60k → 85k`):**
+- `60k–65k` (const `1.68e-4`): med `4.204`, `sd 0.309`, `max_up +0.920`, min `4.104`
+- `65k–70k` (`1.68e-4 → 1.46e-4`): med `4.208`, `sd 0.118`, `max_up +0.172`, min `4.099`
+- `70k–75k` (`1.46e-4 → 9.24e-5`): med `4.165`, `sd 0.103`, `max_up +0.242`, min `4.090`
+- `75k–80k` (`9.24e-5 → 3.89e-5`): med `4.016`, `sd 0.217` (one last bump `4.654` @ 77k), min `3.885`
+- `80k–85k` (`3.89e-5 → 1.68e-5`): med **`3.863`**, **`sd 0.045`** (7× calmer), `max_up +0.076`, monotonic tail `3.865 → 3.857 → 3.846 → 3.836 → 3.832`
+
+- **Verdict (H21 decisively confirmed — new all-time project record `3.832e-3`):**
+  1. **Shattered `4.0e-3` (`-6.6%` over 62k best, `-8.2%` over S6, `-9.3%` over S5)** with **`BEST == LAST` @ 85,000**
+     and all-time records across every single compression tier (`c128 = 8.79`, `c256 = 4.75`, `c512 = 1.65`,
+     `lossless = 0.14`).
+  2. **Textbook WSD dynamics:** Almost all of the gain arrived once LR dropped below `~8e-5` (after step `75k`), confirming
+     that constant full-LR `1.68e-4` was sitting on a `~0.25–0.30e-3` optimization noise floor while still discovering
+     better representations.
+  3. **Code quality & restorer alignment surged together:** `sAcc128` hit **`96.0%`**, `kept128` crossed **`91.1%`**
+     (peaking `92.2%`), `pAcc128` reached `84.6%` (peaking `85.3%`), and scale-normalized `RcL2 / e_std²` fell to
+     `0.0354` with `e_mean` pinned at `-0.0305` and `0.12%` grad clipping.
+  4. **Still gently descending at 85k** (`3.846 → 3.836 → 3.832` at `lr = 1.68e-5`), suggesting a longer plateau or
+     slower tail to `min_lr_ratio = 0.01` has even a bit more headroom when we resume future architecture/scaling work.
+
 ## Planned (not pre-registered yet)
 
 - **S3: encoder steps × exploration.** A 2 × 2 design: encoder 4 / 8 steps (renderer 4) × no exploration / the
