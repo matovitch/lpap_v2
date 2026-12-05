@@ -1214,6 +1214,44 @@ uploading `best.pt`, `last.pt`, `log.sqlite`, and `gallery.png` to `matovitch/lp
   S6's erratic curve through `20k–50k`, and breaks below S6's 50k all-time best (`4.174e-3` raw-equiv, targeting
   `< 4.0e-3` by 65k). Watch `energy_std` (confirm it stays bounded around `~1.5` rather than drifting upward).
 
+#### `s7-anchor-65k` Results (2026-12-05, fresh RTX PRO 6000, commit `aa1116d`)
+
+Completed **65,000 / 65,000 steps** cleanly in one session (`00:51 → ~06:00`), uploaded `best.pt`, `last.pt`,
+`log.sqlite`, and `gallery.png` to `matovitch/lpap-v2-runs`, and auto-shut down.
+
+**All-time comparison (`valA`, raw `[0, 1]` MSE ×1e-3, seed `2987`):**
+
+| Run | Best `valA` (step) | `c128` | `c256` | `c512` | `lossless` | `pAcc128` | `kept128` | `e_std` | `span` |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| **`s7-anchor-s2987`** (65k) | **4.104** (62k) | **9.25** | **5.09** | 1.87 | **0.20** | **0.826** (`0.844` @65k) | 0.888 | 1.578 | **16.2** |
+| `s6-norm-normal-rc2-s2987` (50.5k) | 4.174 (50k) | 9.51 | 5.17 | **1.80** | 0.22 | 0.821 | 0.915 | 1.029 | 26.0 |
+| `s5-combo-s2987` (82k) | 4.226 (76.5k) | 9.44 | 5.16 | 2.01 | 0.28 | 0.785 | **0.944** | 0.826 | 15.8 |
+
+**Windowed stability vs S6 (`valA` raw-equiv MSE ×1e-3):**
+
+| Window | `s7-anchor` med | `s7` `sd` / `max_up` | `s6` med | `s6` `sd` / `max_up` | `s7` `e_std` | `s7` `pAcc128` | `s7` `span` |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 10k–20k | **5.063** | `0.202` / `+0.182` | 5.128 | `0.279` / `+0.548` | 1.434 | 0.763 | 11.0 |
+| 20k–30k | **4.751** | **`0.101` / `+0.193`** | 4.880 | `0.597` / `+2.133` | 1.348 | 0.789 | 11.4 |
+| 30k–40k | **4.562** | **`0.105` / `+0.221`** | 4.783 | `0.475` / `+1.699` | 1.430 | 0.802 | 13.2 |
+| 40k–50k | **4.401** | **`0.061` / `+0.106`** | 4.594 | `0.310` / `+0.586` | 1.440 | 0.809 | 13.6 |
+| 50k–60k | **4.319** | **`0.096` / `+0.223`** | — | — | 1.537 | 0.818 | 14.4 |
+| 60k–65k | **4.216** | `0.295` / `+0.920`\* | — | — | 1.584 | **0.825** | 16.8 |
+
+- **Verdict (H20 confirmed on stability & new record; `< 4.0e-3` still awaiting LR cooldown):**
+  1. **New all-time project record (`4.104e-3` @ 62k)** at constant full LR `1.68e-4` (with `4.119` @ 57.5k, `4.132` @ 62.5k,
+     `4.141` @ 60.5k, `4.144` @ 64.5k, and `lossless` down to `0.15–0.16`).
+  2. **5–6× calmer trajectory than S6 from 15k to 60k:** `e_mean` pinned identically at `-0.0305`, **0.00% gradient
+     clipping** across all 2,001 train logs (`grad_norm` p50 `= 0.233`, p90 `= 0.268`, max `= 0.590`), and
+     scale-normalized `RcL2 / e_std²` tracks S6's lower envelope smoothly down to `~0.04`.
+  3. **Still descending at 65k:** 5k validation median dropped monotonically across nearly every block (`5.21 → 4.98 →
+     4.81 → 4.74 → 4.62 → 4.52 → 4.40 → 4.41 → 4.32 → 4.32 → 4.22`), while `pAcc128` climbed to `0.844` and `kept128`
+     reached `0.885–0.900`.
+  4. **\*Late-stage full-LR jitter:** `energy_std` crept mildly from `1.35` (25k) to `1.58–1.67` (60–65k) and step
+     `63,500` had one transient bump (`5.136`, `span = 27.6`, `grad_norm = 0.59`), immediately recovering by `64,500`
+     (`4.144`) before finishing at `4.463` (@65k). Ideal setup for a WSD cosine cooldown (`1.68e-4 → 1.68e-5`) to
+     settle the remaining full-LR noise below `4.0e-3`.
+
 ## Planned (not pre-registered yet)
 
 - **S3: encoder steps × exploration.** A 2 × 2 design: encoder 4 / 8 steps (renderer 4) × no exploration / the
