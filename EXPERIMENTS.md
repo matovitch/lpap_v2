@@ -1308,8 +1308,64 @@ and `gallery.png` to `matovitch/lpap-v2-runs/s7-anchor-s2987`, and auto-shut dow
 - **Success criterion:** best `valA` of `s8-anchor-long-s2987` below `3.832e-3` (the `s7-anchor-cooldown` record).
   Watch `energy_std` drift during the 65k–105k plateau (it rose `1.35 → 1.67` by 65k) and late full-LR bumps.
 
+#### `s8-anchor-long` Results (2026-12-05, fresh RTX PRO 6000, commit `234c3ce`)
+
+Completed **135,000 / 135,000 steps** cleanly in ~7.5h (`12:48 → 20:18 CET`) after a token-scoped relaunch,
+uploaded `best.pt`, `last.pt`, `log.sqlite`, and `gallery.png` to `matovitch/lpap-v2-runs/s8-anchor-long-s2987`
+(HF head `949ffc7`, step 135000), and auto-shut down. Curves: `figures/s8_anchor_long_curves.png`; sample
+gallery vs S7: `figures/s8_anchor_long_gallery.png`.
+
+**S7 record vs S8 (`valA`, raw `[0, 1]` MSE ×1e-3, seed `2987`):**
+
+| Checkpoint | Step | `valA` | `c128` (8×) | `c256` (4×) | `c512` (2×) | `lossless` | `pAcc128` | `sAcc128` | `kept128` | `e_std` | `RcL2/e_std²` |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| `s7-anchor` BEST == LAST | 85,000 | 3.832 | 8.79 | 4.75 | 1.65 | **0.14** | 0.846 | 0.960 | 0.911 | 1.748 | 0.0355 |
+| S8 at decay start | 105,000 | 3.882 | 8.83 | 4.82 | 1.72 | 0.16 | 0.837 | 0.948 | 0.912 | 1.862 | 0.0374 |
+| **S8 BEST** | **123,500** | **3.733** | **8.51** | **4.64** | **1.64** | 0.15 | 0.863 | 0.960 | 0.921 | 1.849 | 0.0325 |
+| S8 LAST | 135,000 | 3.826 | 8.76 | 4.76 | 1.64 | 0.14 | **0.881** | **0.968** | **0.934** | 1.971 | **0.0261** |
+| **Delta (S8 best vs S7)** | | **-2.6%** | **-3.1%** | **-2.4%** | **-0.4%** | +2.8% | +1.7 pp | +0.0 pp | +1.0 pp | +0.101 | **-8.3%** |
+
+**5k window convergence (`65k → 135k`):**
+- `65k–70k` (const `1.68e-4`): med `4.177`, `sd 0.217`, `max_up +0.612`, min `4.081`
+- `70k–75k`: med `4.155`, `sd 0.110`, `max_up +0.185`, min `4.061`
+- `75k–80k`: med `4.065`, `sd 0.064`, min `4.031`
+- `80k–85k`: med `4.043`, `sd 0.091`, min `3.961`
+- `85k–90k`: med `4.110`, `sd 0.072`, min `4.023`
+- `90k–95k`: med `4.034`, `sd 0.132`, min `3.961`
+- `95k–100k`: med `4.022`, `sd 0.087`, min `3.971`
+- `100k–105k` (const `1.68e-4`): med `3.989`, `sd 0.158`, `max_up +0.433`, min `3.882` (last @105k)
+- `105k–110k` (`1.68e-4 → 1.57e-4`): med `3.961`, `sd 0.467`, `max_up +1.252` (bump `5.499` @106k), min `3.861`
+- `110k–115k` (`1.57e-4 → 1.27e-4`): med `4.074`, `sd 0.264`, `max_up +0.843` (bump `4.881` @112k)
+- `115k–120k` (`1.27e-4 → 8.50e-5`): med `3.992`, `sd 0.186`, min `3.853`
+- `120k–125k` (`8.50e-5 → 4.34e-5`): med **`3.797`**, `sd 0.093`, min **`3.733`** @123.5k (first beat of `3.832` @121.5k)
+- `125k–130k` (`4.34e-5 → 1.29e-5`): med `3.758`, `sd 0.041`, min `3.741`
+- `130k–135k` (`1.29e-5 → 1.68e-6`): med `3.827`, **`sd 0.017`**, last `3.826` (calm but drifted up)
+
+- **Verdict (H22 confirmed on the primary criterion; stretch missed — new all-time best `3.733e-3` @ 123.5k):**
+  1. **Beat the S7 record (`3.733e-3` vs `3.832e-3`, −2.6%)** with new bests on `c128` / `c256` / `c512`. Stretch
+     `< 3.70e-3` was missed (by `0.033e-3`). **`BEST` (123.5k) ≠ `LAST` (135k, `3.826e-3`)**: the last checkpoint
+     is only a hair under the S7 record.
+  2. **The longer full-LR plateau kept descending** (5k medians `4.18 → 3.99` by 105k; last @105k already `3.882`,
+     near the S7 record) but `energy_std` kept climbing (`1.58 → 1.86` by 105k, `1.97` at 135k), `e_mean` stayed
+     pinned at `-0.0305`, and late full-LR bumps continued (`4.430` @102k). **0% gradient clipping** over
+     `65k–135k` (`grad_norm` p50 `= 0.278`, p90 `= 0.519`, max `= 0.970`).
+  3. **Cooldown was not textbook:** a violent `+1.25` bump to `5.499` at step `106k` just after decay started, then
+     another `4.881` @112k. Almost all of the record gain arrived once LR fell below `~5e-5` (`120k–130k`), the
+     same qualitative lesson as H21.
+  4. **The `min_lr_ratio = 0.01` floor overshot.** After `127k–129k` (`valA 3.741–3.743` at `lr ~ 2–3e-5`) the
+     curve drifted up to `3.826` as LR went to `1.68e-6`. The tail is calmer (`sd 0.017`) but worse than the mid-tail.
+     Code quality kept improving to the end (`pAcc128 = 0.881`, `sAcc128 = 0.968`, `kept128 = 0.934`,
+     `RcL2 / e_std² = 0.0261`).
+  5. **Next arm:** branch from `s7-anchor-s2987` at the 85k checkpoint (already `3.832e-3`, `lr = 1.68e-5`, calm
+     descending tail) and continue at low LR with **no re-warm** back to `1.68e-4`. S8 showed that extending the
+     high-LR plateau and cooling 10× below S7 is a worse way to spend the remaining headroom.
+
+
 ## Planned (not pre-registered yet)
 
+- **Low-LR continuation of `s7-anchor-s2987` @ 85k (no re-warm).** Fork the S7 cooldown checkpoint and keep
+  training at low LR (`1.68e-5`, or a slower tail around that scale) without returning to `1.68e-4`. Motivated
+  by H22: S8's re-warmed plateau plus a `0.01` floor overshot, while S7's 85k tail was still gently descending.
 - **S3: encoder steps × exploration.** A 2 × 2 design: encoder 4 / 8 steps (renderer 4) × no exploration / the
   best exploration from S1 or S2. It tests whether escaping the basin needs a more expressive encoder.
 - **Learning-rate control.** LR × 3, to tell "stuck" from "slow". With schedule-free, this becomes a one-knob
