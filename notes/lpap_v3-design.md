@@ -18,57 +18,100 @@ autoencoder latents, then hands that space back to lpap_v2.
 
 ## Pipeline
 
-### Phase 1: classic ladder autoencoder (frozen teacher)
+### Phase 1: exact PCA (frozen teacher)
 
-Train a generic (permutation-invariant) classic autoencoder whose encoder
-narrows through intermediate rungs of bit-matched widths `C_eff` (accounting
-for LPAP's ~2.4 bits/slot dib entropy — e.g. `147 / 296 / 585` at 16-bit
-floats or `166 / 335 / 658` at 8-bit floats), with a decoder head per rung.
-Write `h_C(x)` for the rung latent and `x_C* = dec_C(h_C(x))` for its
-reconstruction. After training, **both the ladder encoder and ladder decoders
-are frozen for the rest of lpap_v3**.
+Fit exact PCA on the training split (100% permutation-invariant, 2 seconds,
+zero dead dimensions) and freeze it. Let `z = U^T (x - μ) ∈ ℝ^N` be the
+principal coordinates ordered by descending variance.
 
-### Phase 2: additive lifter stack → single progressive energy
+Pick bit-matched rung widths `C_eff` accounting for LPAP's ~2.4 bits/slot dib
+entropy at 16-bit floats: **`148 / 296 / 584`** (nearest multiples of 4/8 to
+`147 / 296 / 585`). Each rung `C` defines:
+- A **disjoint orthogonal coordinate slice**:
+  - `z_128 = z[:148]` (148 dims)
+  - `z_256 = z[148:296]` (148 dims)
+  - `z_512 = z[296:584]` (288 dims)
+  - `z_ll  = z[584:1024]` (440 dims)
+- A frozen image-space **teacher target**: `x_C* = μ + U[:, :C_eff] z[:C_eff]`
+  (and raw `x` for lossless).
+
+### Phase 2: additive lifter stack + permutation-invariant LPAP (clean slate)
 
 Build a single `N`-dim energy `e_ll` (`N = 1024`) as an **additive stack** of
-per-rung **lifters** over the frozen ladder latents:
+tapered, permutation-invariant **lifters** over the disjoint PCA slices
+(`lift_128` largest → `delta_ll` simplest):
 
-    e_128 = lift_128(h_128)
-    e_256 = e_128 + delta_256(h_256)
-    e_512 = e_256 + delta_512(h_512)
-    e_ll  = e_512 + delta_ll(x)
+    e_128 = lift_128(z[:148])
+    e_256 = e_128 + delta_256(z[148:296])
+    e_512 = e_256 + delta_512(z[296:584])
+    e_ll  = e_512 + delta_ll(z[584:1024])
 
-Feed **both** each prefix `e_C` and the full stack `e_ll` through tier `C`'s
-lpap chain (`surrogate → resolver → restorer`) and the **shared** renderer
-(or randomly choose prefix vs. `e_ll` per step as delta-dropout), and feed
-`e_ll` through the lossless path. Supervise with plain image L2 against the
-frozen ladder reconstructions (and raw `x` for lossless):
+Because the PCA slices are orthogonal, `delta_ll` never sees `z[:584]` and
+structurally cannot bypass coarser rungs.
 
-    L_C  = || x̂_C(e_C) - x_C* ||^2 + || x̂_C(e_ll) - x_C* ||^2
-    L_ll = || x̂_ll(e_ll) - x ||^2
+All LPAP backend modules are trained from a **clean slate** (no v2 warm-start),
+starting **purely joint from step 0** (add a short surrogate/resolver warm-up
+only if early diagnostics show noisy straight-through gradients hurting the
+lifters).
+We drop the ODE/flow formulation: `restorers`, shared `renderer`, and Phase 3's
+`energizer` are **direct Pre-Norm ResMLPs** (linear skip + residual MLP blocks),
+making the entire method 100% permutation-invariant and signal-agnostic (e.g.
+applicable to LLM token embeddings) with 1 pass instead of 4 Euler steps.
+
+**Deterministic upper-triangular sublosses (10 passes, per-tier equal weight):**
+For every tier `C` and every prefix `e_{C'}` with `C' ≥ C`, run `e_{C'}`
+through tier `C`'s chain (`surrogate_C → LPAP_C → resolver_C → restorer_C →
+shared renderer`) and grade against `x_C*`, averaging within each tier so all
+four tiers (`128 / 256 / 512 / ll`) carry equal weight (`1/4` each):
+
+- `LPAP_128` on `{e_128, e_256, e_512, e_ll}` → mean of 4 losses vs `x_128*`
+- `LPAP_256` on `{e_256, e_512, e_ll}` → mean of 3 losses vs `x_256*`
+- `LPAP_512` on `{e_512, e_ll}` → mean of 2 losses vs `x_512*`
+- `lossless` on `{e_ll}` → 1 loss vs raw `x`
+
+`surrogate_ce` and `probe_ce` run on the same stacked inputs using `lpap_v2`'s
+exact `FOUNDATION §3` gradient routing (exact forward, `surrogate_through` +
+`decoder_through` with detached params) and **`a²`-weighted** CE
+(`ce_weight_power = 2.0`, `resolver` with `rms_eps = None`, `position = False`
+as in S6–S8). Energy `e_C` is left **free** (no per-sample mean anchoring,
+keeping it generic for arbitrary vectors).
+
+**Balanced sizing (RTX 6000 96 GB, `B = 64`, `bf16`):**
+All Pre-Norm ResMLPs use `d_model = 1024`, hidden width `d_ff = 2048` (~4.2M
+params/block, linear skip + zero-init residual outputs):
+- Tapered lifter stack (44M total): `lift_128` 4 blocks (~17M), `delta_256` 3
+  blocks (~13M), `delta_512` 2 blocks (~9M), `delta_ll` 1 block (~5M).
+- Per-pair `restorer_C`: 2 blocks each (~8.4M × 3 = ~25M), matching the
+  ~6–9M/pair Transformers (`surrogate`: 12L/256d ~9.5M × 3, `resolver`:
+  8L/256d ~6.3M × 3).
+- Shared `renderer`: 4 blocks (~17M).
+- Phase 3 `energizer`: 6 blocks (~25M).
+Phase 2 totals ~133M params (~15–25 GB VRAM at `B = 64` including the 9
+stacked Transformer passes, leaving ample headroom and fast step times).
 
 Why this replaces the earlier `judge` + `spread` design:
 - **No `judge` / Hessian:** supervising `x̂_C` directly against `x_C*`
   eliminates the frozen encoder's null-space blind spot and avoids estimating a
   global Gauss-Newton metric `G_C`.
-- **No `spread` loss, no `delta_ll` shortcut:** supervising `e_C` forces every
-  coarse rung to actually carry its tier's information, while supervising `e_ll`
-  on every tier forces higher deltas not to disrupt coarser LPAP codes (so
-  Phase 3's single `energizer` gets a valid progressive target).
+- **No `spread` loss, no `delta_ll` shortcut:** disjoint orthogonal slices +
+  deterministic prefix/full-stack supervision force every rung to carry its
+  tier's information without higher deltas clobbering coarser LPAP codes.
 
-This phase still cannot beat the ladder at reconstruction (it's an autoencoder
-of an autoencoder), and that's fine: **the goal is a good energy space, not
+This phase still cannot beat PCA at reconstruction (it's an autoencoder of a
+PCA ladder), and that's fine: **the goal is a good energy space, not
 reconstruction quality.**
 
 *(Stashed alternative: skip the lifter stack and train a single `energizer(x) →
 e` directly against `x_C*`.)*
 
-### Phase 3: back to lpap_v2
+### Phase 3: back to single energizer + raw post-training
 
-1. Train lpap_v2's single `energizer` to reproduce Phase 2's `e_ll`.
-2. Fine-tune full lpap_v2 on raw image L2 (`||x̂_C - x||^2`). The ladder and
-   lifters are discarded; surrogates, resolvers, restorers, and renderer can be
-   warm-started from their Phase 2 weights.
+1. Train a single permutation-invariant `energizer(x) → e` to reproduce Phase
+   2's `e_ll`.
+2. Fine-tune the full system (`energizer` + LPAP chains + `restorers` +
+   `renderer`) on raw signal L2 (`||x̂_C - x||^2`). PCA and lifters are
+   discarded; surrogates, resolvers, restorers, and renderer are initialized
+   from their Phase 2 weights.
 
 ## First checks
 
@@ -76,15 +119,11 @@ e` directly against `x_C*`.)*
    empirical dib entropy `H(dib) ≈ 2.39 / 2.47 / 2.28` bits/slot):
    - S8 LPAP (`c128 / c256 / c512 / ll`): `8.51 / 4.64 / 1.64 / 0.15` (mean `3.733`)
    - PCA at `C`: `7.50 / 4.53 / 1.95`
-   - PCA at LPAP `C_eff` (16b: `147 / 296 / 585`): `6.88 / 3.95 / 1.51`
-   - PCA at LPAP `C_eff` (8b: `166 / 335 / 658`): `6.34 / 3.46 / 1.14`
-   - 13.1M perm-invariant ResMLP Ladder AE (`128 / 256 / 512`): `7.53 / 4.59 / 2.02`
+   - PCA at LPAP `C_eff` (16b: `148 / 296 / 584`): `6.84 / 3.95 / 1.51`
+   - Indep-Dec ResMLP Ladder AE (`148 / 296 / 584`, 15.4M): `6.85 / 3.96 / 1.54`
    - Perm-invariant Linear Top-`C` AE (`128 / 256 / 512 / ll`): `4.73 / 2.30 / 0.54 / 0.01`
 
 ## Open questions
 
-- Phase 1 rung widths: settled on 16-bit float matching (`147 / 296 / 585`, or
-  nearest multiples of 4/8 if convenient for kernels).
-- Ladder architecture (Phase 1): generic permutation-invariant design.
-- Whether to evaluate both `e_C` and `e_ll` every step or use stochastic delta-dropout for half the compute.
-- Names: see [`glossary.md`](glossary.md) (step 0).
+- Names: final review of [`glossary.md`](glossary.md) alongside the visual
+  alignment diagram.
