@@ -27,13 +27,15 @@ principal coordinates ordered by descending variance.
 Pick bit-matched rung widths `C_eff` accounting for LPAP's ~2.4 bits/slot dib
 entropy at 16-bit floats: **`148 / 296 / 584`** (nearest multiples of 4/8 to
 `147 / 296 / 585`). Each rung `C` defines:
-- A **disjoint orthogonal coordinate slice**:
-  - `z_128 = z[:148]` (148 dims)
-  - `z_256 = z[148:296]` (148 dims)
-  - `z_512 = z[296:584]` (288 dims)
-  - `z_ll  = z[584:1024]` (440 dims)
-- A frozen image-space **teacher target**: `x_C* = μ + U[:, :C_eff] z[:C_eff]`
-  (and raw `x` for lossless).
+- A **disjoint orthogonal coordinate slice** (each normalized by its single
+  train-split scalar RMS before entering its lifter, preserving variance
+  ordering inside each slice while putting all 4 lifters on unit-RMS inputs):
+  - `z_128 = z[:148] / rms_128` (148 dims)
+  - `z_256 = z[148:296] / rms_256` (148 dims)
+  - `z_512 = z[296:584] / rms_512` (288 dims)
+  - `z_ll  = z[584:1024] / rms_ll` (440 dims)
+- A frozen raw signal-space **teacher target**:
+  `x_C* = μ + U[:, :C_eff] z[:C_eff]` (and raw `x` for lossless).
 
 ### Phase 2: additive lifter stack + permutation-invariant LPAP (clean slate)
 
@@ -73,20 +75,28 @@ four tiers (`128 / 256 / 512 / ll`) carry equal weight (`1/4` each):
 exact `FOUNDATION §3` gradient routing (exact forward, `surrogate_through` +
 `decoder_through` with detached params) and **`a²`-weighted** CE
 (`ce_weight_power = 2.0`, `resolver` with `rms_eps = None`, `position = False`
-as in S6–S8). Energy `e_C` is left **free** (no per-sample mean anchoring,
-keeping it generic for arbitrary vectors).
+as in S6–S8), **averaged per tier** across prefixes (`÷4`, `÷3`, `÷2`) so every
+tier's `surrogate` and `resolver` receive equal CE step scale. Energy `e_C` is
+left **free** (no per-sample mean anchoring, keeping it generic for arbitrary
+vectors).
 
 **Balanced sizing (RTX 6000 96 GB, `B = 64`, `bf16`):**
 All Pre-Norm ResMLPs use `d_model = 1024`, hidden width `d_ff = 2048` (~4.2M
-params/block, linear skip + zero-init residual outputs):
-- Tapered lifter stack (44M total): `lift_128` 4 blocks (~17M), `delta_256` 3
-  blocks (~13M), `delta_512` 2 blocks (~9M), `delta_ll` 1 block (~5M).
+params/block, zero-init residual outputs). `lift_128`, `restorer_C`, `renderer`,
+and `energizer` keep a linear/identity skip from input to output; `delta_256`,
+`delta_512`, and `delta_ll` terminate with a zero-init output head
+(`LayerNorm → Linear₀(1024 → 1024)`) and no raw skip into `e_C`, so every
+`delta_C` starts at exact `0` at step 0 while keeping full gradients through
+its blocks:
+- Tapered lifter stack (47M total): `lift_128` 4 blocks (~17M), `delta_256` 3
+  blocks + `Linear₀` (~14M), `delta_512` 2 blocks + `Linear₀` (~10M), `delta_ll`
+  1 block + `Linear₀` (~6M).
 - Per-pair `restorer_C`: 2 blocks each (~8.4M × 3 = ~25M), matching the
   ~6–9M/pair Transformers (`surrogate`: 12L/256d ~9.5M × 3, `resolver`:
   8L/256d ~6.3M × 3).
 - Shared `renderer`: 4 blocks (~17M).
 - Phase 3 `energizer`: 6 blocks (~25M).
-Phase 2 totals ~133M params (~15–25 GB VRAM at `B = 64` including the 9
+Phase 2 totals ~137M params (~15–25 GB VRAM at `B = 64` including the 9
 stacked Transformer passes, leaving ample headroom and fast step times).
 
 Why this replaces the earlier `judge` + `spread` design:

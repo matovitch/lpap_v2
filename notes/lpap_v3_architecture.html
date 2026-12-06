@@ -551,7 +551,7 @@
 
         <!-- 4 disjoint slices -->
         <rect x="30" y="135" width="254" height="64" rx="7" fill="#12161f" stroke="#334155"/>
-        <text x="157" y="151" text-anchor="middle" fill="#93a1b8" font-size="10.5" font-weight="600">4 Disjoint Orthogonal Slices (16b C_eff)</text>
+        <text x="157" y="151" text-anchor="middle" fill="#93a1b8" font-size="10" font-weight="600">4 Disjoint Slices (per-slice train RMS norm)</text>
         <rect x="38" y="160" width="44" height="30" rx="4" fill="rgba(45,212,191,0.22)" stroke="#2dd4bf"/>
         <text x="60" y="174" text-anchor="middle" fill="#2dd4bf" font-size="10" font-weight="700" font-family="var(--mono)">z₁₂₈</text>
         <text x="60" y="185" text-anchor="middle" fill="#93a1b8" font-size="9" font-family="var(--mono)">148</text>
@@ -684,7 +684,7 @@
 
             <rect x="150" y="90" width="154" height="48" rx="7" fill="#1f2634" stroke="#58a6ff" stroke-width="1.4"/>
             <text x="227" y="110" text-anchor="middle" fill="#e6ecf5" font-size="12" font-weight="700" font-family="var(--mono)">delta_256</text>
-            <text x="227" y="126" text-anchor="middle" fill="#58a6ff" font-size="10">3 ResMLP blks · ~13M</text>
+            <text x="227" y="126" text-anchor="middle" fill="#58a6ff" font-size="10">3 ResMLP blks + Lin₀ · ~14M</text>
             <line x1="304" y1="114" x2="340" y2="114" stroke="#64748b" stroke-width="1.5" marker-end="url(#a2)"/>
 
             <circle cx="354" cy="114" r="11" fill="#1f2634" stroke="#58a6ff" stroke-width="1.5"/>
@@ -707,7 +707,7 @@
 
             <rect x="150" y="164" width="154" height="48" rx="7" fill="#1f2634" stroke="#f59e0b" stroke-width="1.4"/>
             <text x="227" y="184" text-anchor="middle" fill="#e6ecf5" font-size="12" font-weight="700" font-family="var(--mono)">delta_512</text>
-            <text x="227" y="200" text-anchor="middle" fill="#f59e0b" font-size="10">2 ResMLP blks · ~9M</text>
+            <text x="227" y="200" text-anchor="middle" fill="#f59e0b" font-size="10">2 ResMLP blks + Lin₀ · ~10M</text>
             <line x1="304" y1="188" x2="340" y2="188" stroke="#64748b" stroke-width="1.5" marker-end="url(#a2)"/>
 
             <circle cx="354" cy="188" r="11" fill="#1f2634" stroke="#f59e0b" stroke-width="1.5"/>
@@ -730,7 +730,7 @@
 
             <rect x="150" y="238" width="154" height="48" rx="7" fill="#1f2634" stroke="#a78bfa" stroke-width="1.4"/>
             <text x="227" y="258" text-anchor="middle" fill="#e6ecf5" font-size="12" font-weight="700" font-family="var(--mono)">delta_ll</text>
-            <text x="227" y="274" text-anchor="middle" fill="#a78bfa" font-size="10">1 ResMLP blk · ~5M</text>
+            <text x="227" y="274" text-anchor="middle" fill="#a78bfa" font-size="10">1 ResMLP blk + Lin₀ · ~6M</text>
             <line x1="304" y1="262" x2="340" y2="262" stroke="#64748b" stroke-width="1.5" marker-end="url(#a2)"/>
 
             <circle cx="354" cy="262" r="11" fill="#1f2634" stroke="#a78bfa" stroke-width="1.5"/>
@@ -742,8 +742,8 @@
             <text x="460" y="274" text-anchor="middle" fill="#a78bfa" font-size="9.5" font-family="var(--mono)">→ all 4 tiers + Ph3</text>
           </g>
 
-          <text x="270" y="305" text-anchor="middle" fill="#93a1b8" font-size="10.5">
-            Each delta starts near zero (zero-init residual head) and never sees coarser PCA coordinates.
+          <text x="270" y="305" text-anchor="middle" fill="#93a1b8" font-size="10">
+            Slices ÷ train-split scalar RMS · delta_C ends with LayerNorm → Linear₀ (exact 0 at step 0).
           </text>
         </svg>
       </div>
@@ -887,7 +887,7 @@
         <text x="257" y="291" text-anchor="middle" fill="#cbd5e1" font-size="10.5" font-family="var(--mono)">CE(logits, c*) weighted by a²</text>
         <text x="257" y="309" text-anchor="middle" fill="#93a1b8" font-size="10">Input tokens DETACHED (no grad to e)</text>
         <text x="257" y="326" text-anchor="middle" fill="#4ade80" font-size="10" font-family="var(--mono)">updates θ_surr ONLY (λ_s = 0.05)</text>
-        <text x="257" y="341" text-anchor="middle" fill="#93a1b8" font-size="9.5">runs on all stacked prefixes e_{C'}</text>
+        <text x="257" y="341" text-anchor="middle" fill="#93a1b8" font-size="9.5">averaged per tier across prefixes (÷4, ÷3, ÷2)</text>
 
         <!-- Side branch 2: Probe CE -->
         <rect x="506" y="252" width="234" height="100" rx="8" fill="rgba(167,139,250,0.08)" stroke="#a78bfa" stroke-width="1.4"/>
@@ -895,7 +895,7 @@
         <text x="623" y="291" text-anchor="middle" fill="#cbd5e1" font-size="10.5" font-family="var(--mono)">CE(probe_logits, p*) weighted by a²</text>
         <text x="623" y="309" text-anchor="middle" fill="#93a1b8" font-size="10">Inputs (a, w) DETACHED (no grad to e)</text>
         <text x="623" y="326" text-anchor="middle" fill="#4ade80" font-size="10" font-family="var(--mono)">updates θ_res ONLY (λ_d = 0.05)</text>
-        <text x="623" y="341" text-anchor="middle" fill="#93a1b8" font-size="9.5">runs on all stacked prefixes e_{C'}</text>
+        <text x="623" y="341" text-anchor="middle" fill="#93a1b8" font-size="9.5">averaged per tier across prefixes (÷4, ÷3, ÷2)</text>
 
         <!-- FORWARD ARROWS -->
         <g class="fwd-only">
@@ -970,7 +970,7 @@
       <!-- Left: ResMLP diagram + VRAM notes -->
       <div class="card">
         <h3>Pre-Norm Direct ResMLP <span style="font-size:11px; color:var(--muted); font-family:var(--mono)">d_model=1024, d_ff=2048</span></h3>
-        <svg viewBox="0 0 540 185" width="100%" font-family="var(--sans)">
+        <svg viewBox="0 0 540 194" width="100%" font-family="var(--sans)">
           <defs>
             <marker id="am" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
               <path d="M 0 1 L 10 5 L 0 9 z" fill="#64748b"/>
@@ -1016,14 +1016,17 @@
           <text x="499" y="84" text-anchor="middle" fill="#4ade80" font-size="11.5" font-weight="700" font-family="var(--mono)">out</text>
           <text x="499" y="99" text-anchor="middle" fill="#93a1b8" font-size="9.5" font-family="var(--mono)">(B,1024)</text>
 
-          <text x="270" y="172" text-anchor="middle" fill="#93a1b8" font-size="10.5">
-            Linear₀ = zero-initialized output proj → clean identity/zero start, smooth optimization.
+          <text x="270" y="167" text-anchor="middle" fill="#93a1b8" font-size="9.8">
+            lift_128 / restorer / renderer / energizer: identity skip (Linear₀ inside blocks).
+          </text>
+          <text x="270" y="181" text-anchor="middle" fill="#f59e0b" font-size="9.8">
+            delta_256 / delta_512 / delta_ll: final LN → Linear₀(1024→1024), no raw skip → exact 0 at step 0.
           </text>
         </svg>
 
         <div style="margin-top:12px; font-size:12px; color:var(--muted); line-height:1.6;">
           <strong style="color:var(--text);">VRAM &amp; batching profile (<code>B = 64</code>, <code>bf16</code>):</strong><br/>
-          • 133M params + fp32 master + AdamW ≈ <strong style="color:var(--teal)">2.1 GB</strong>.<br/>
+          • 137M params + fp32 master + AdamW ≈ <strong style="color:var(--teal)">2.2 GB</strong>.<br/>
           • Stacked Transformer passes: <code>256×128</code> (c128), <code>192×256</code> (c256), <code>128×512</code> (c512).<br/>
           • Stacked ResMLP passes: batched up to <code>640×1024</code> (1.3 MB/tensor in bf16 — negligible!).<br/>
           • Estimated peak VRAM: <strong style="color:var(--green)">~15–25 GB / 96 GB</strong> (ample headroom, fast steps).
@@ -1033,12 +1036,12 @@
       <!-- Right: Parameter table + stacked bar -->
       <div class="card">
         <h3>Module Parameter Breakdown</h3>
-        <div class="bar-stack" title="Phase 2 ~133M total">
-          <div class="bar-seg" style="width:33%; background:#2dd4bf;">Lifters 44M</div>
-          <div class="bar-seg" style="width:21.5%; background:#58a6ff;">Surr 28.5M</div>
-          <div class="bar-seg" style="width:14.3%; background:#818cf8;">Res 19M</div>
-          <div class="bar-seg" style="width:18.8%; background:#f59e0b;">Rest 25M</div>
-          <div class="bar-seg" style="width:12.4%; background:#4ade80;">Rend 17M</div>
+        <div class="bar-stack" title="Phase 2 ~137M total">
+          <div class="bar-seg" style="width:34.3%; background:#2dd4bf;">Lifters 47M</div>
+          <div class="bar-seg" style="width:20.8%; background:#58a6ff;">Surr 28.5M</div>
+          <div class="bar-seg" style="width:13.9%; background:#818cf8;">Res 19M</div>
+          <div class="bar-seg" style="width:18.4%; background:#f59e0b;">Rest 25M</div>
+          <div class="bar-seg" style="width:12.6%; background:#4ade80;">Rend 17M</div>
         </div>
         <table class="clean">
           <thead>
@@ -1052,8 +1055,8 @@
           <tbody>
             <tr>
               <td><code>lift_128 / Δ₂₅₆ / Δ₅₁₂ / Δ_ll</code></td>
-              <td>ResMLP 4 / 3 / 2 / 1 blks</td>
-              <td class="num">17 / 13 / 9 / 5M (44M)</td>
+              <td>ResMLP 4/3/2/1 (+LN→Lin₀ on Δ)</td>
+              <td class="num">17 / 14 / 10 / 6M (47M)</td>
               <td class="num">Ph 2</td>
             </tr>
             <tr>
@@ -1083,7 +1086,7 @@
             <tr class="total">
               <td>Phase 2 Total</td>
               <td>10-pass joint training</td>
-              <td class="num">~133.7M</td>
+              <td class="num">~136.7M</td>
               <td class="num">Ph 2</td>
             </tr>
             <tr>
