@@ -91,9 +91,10 @@ its blocks:
 - Tapered lifter stack (47M total): `lift_128` 4 blocks (~17M), `delta_256` 3
   blocks + `Linear₀` (~14M), `delta_512` 2 blocks + `Linear₀` (~10M), `delta_ll`
   1 block + `Linear₀` (~6M).
-- Per-pair `restorer_C`: 2 blocks each (~8.4M × 3 = ~25M), matching the
-  ~6–9M/pair Transformers (`surrogate`: 12L/256d ~9.5M × 3, `resolver`:
-  8L/256d ~6.3M × 3).
+- Tapered per-pair `restorer_C` (`3 / 2 / 1` blocks = `12.6M / 8.4M / 4.2M`,
+  ~25.2M total — heavier for `c128` with 87.5% dropped coords, lighter for
+  `c512`), alongside the ~6–9M/pair Transformers (`surrogate`: 12L/256d ~9.5M
+  × 3, `resolver`: 8L/256d ~6.3M × 3).
 - Shared `renderer`: 4 blocks (~17M).
 - Phase 3 `energizer`: 6 blocks (~25M).
 Phase 2 totals ~137M params (~15–25 GB VRAM at `B = 64` including the 9
@@ -119,9 +120,16 @@ e` directly against `x_C*`.)*
 1. Train a single permutation-invariant `energizer(x) → e` to reproduce Phase
    2's `e_ll`.
 2. Fine-tune the full system (`energizer` + LPAP chains + `restorers` +
-   `renderer`) on raw signal L2 (`||x̂_C - x||^2`). PCA and lifters are
-   discarded; surrogates, resolvers, restorers, and renderer are initialized
+   `renderer`) on raw signal L2 (`||x̂_C - x||^2`) using the same `FOUNDATION §3`
+   routing (exact LPAP forward, `surrogate_C` for backward STE). PCA and lifters
+   are discarded; surrogates, resolvers, restorers, and renderer are initialized
    from their Phase 2 weights.
+
+### Phase 4 (optional): exact-LPAP backend polish
+
+Freeze `energizer` and drop `surrogate_C` completely, then run a short polish
+of `resolver_C + restorer_C + renderer` on the fixed exact LPAP codes (fast,
+zero selection drift, cleans up any residual train/inference mismatch).
 
 ## First checks
 
