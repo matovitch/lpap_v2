@@ -21,3 +21,15 @@ About the note. One last thing I'm thinking is that we could replace the image l
 Clarification (verbatim): At the layer width C it came from. And indeed the second autoencoder cannot do better than the first one since it is a sort of autoencoder square. Note the second fine-tuning might fix this but even then, it is not the point. The point is to find a good energy latent space.
 
 Addendum (Camille, 2026-12-06, verbatim): Note instead of the l2 loss on the latent we could have a look at the expected diagonal hessian to see if some features are more sensitive than others. I would guess quite balanced but might be wrong.
+
+### Expected-Hessian rotation of the AE latent (assistant summary, agreed 2026-12-06)
+
+Goal: make the expected Hessian of the reconstruction loss w.r.t. the C-latent diagonal, so the latent L2 (or a weighted version) compares decorrelated features.
+
+1. After training the classic AE, estimate `G = E_x[J(z)^T J(z)]`, where `J` is the decoder Jacobian at `z = enc(x)` (Gauss-Newton form of the expected Hessian of the image L2 loss). Per tier C.
+   - Cheap estimate: for random image-space vectors `v`, `J^T v` via one VJP; `E[(J^T v)(J^T v)^T] = E[J^T J]`. Or exact columns via JVPs on a data subset.
+2. Eigendecompose `G = U Λ U^T`. Rotate the latent basis by `U` (optionally rescale by `Λ^{1/2}` to whiten): fold `U^T` into the encoder's last layer and `U` into the decoder's first layer. Reconstruction is unchanged.
+3. In the rotated basis the expected Hessian is exactly diagonal (`Λ`, or `I` if whitened). The eigenvalues also show feature sensitivity balance and any dead latent directions.
+4. Use the rotated (and possibly `Λ`-weighted) latent for the latent-space L2 loss.
+
+Note: this diagonalizes only the *expected* Hessian; per-sample Hessians can still be non-diagonal (that would need a Jacobian-orthogonality regularizer during training, e.g. OroJaR / isometric AE, not planned).
