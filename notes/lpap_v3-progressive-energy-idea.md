@@ -11,3 +11,9 @@ Ok, we will put the llm embedding idea on pause for now. I think I have an idea 
 ## Clarifications (Camille, 2026-12-05, verbatim)
 
 The ideas of the energies is to have the same dim than the input signal (32*32 = 1024 in our case). Now my idea for stage 1 lpap2 was to use the energy of the lossless latent (i.e. the input) hoping that the bundle would be as tight as possible). Yes the autoencoder encoder stay frozen till the end. (We don't use it for the 2nd mega stage that is retraining a lpap v2, note we might reuse the weights of the other modules coming from v3). The gan idea was to phase the bundle tightening from the l2 reconstruction but I guess a regularizer is more adapted here maybe.
+
+---
+
+## Addendum: latent-space loss (Camille, 2026-12-06, verbatim)
+
+About the note. One last thing I'm thinking is that we could replace the image l2 loss by a backend composed by a second instance of the frozen encoder (from the initial ae not the energy one) and use the l2 on the C-latent. This way we dont try to preserve the image directly but the latent.
