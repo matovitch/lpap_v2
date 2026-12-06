@@ -17,3 +17,5 @@ The ideas of the energies is to have the same dim than the input signal (32*32 =
 ## Addendum: latent-space loss (Camille, 2026-12-06, verbatim)
 
 About the note. One last thing I'm thinking is that we could replace the image l2 loss by a backend composed by a second instance of the frozen encoder (from the initial ae not the energy one) and use the l2 on the C-latent. This way we dont try to preserve the image directly but the latent.
+
+Clarification (verbatim): At the layer width C it came from. And indeed the second autoencoder cannot do better than the first one since it is a sort of autoencoder square. Note the second fine-tuning might fix this but even then, it is not the point. The point is to find a good energy latent space.
