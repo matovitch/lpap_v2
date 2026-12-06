@@ -18,82 +18,73 @@ autoencoder latents, then hands that space back to lpap_v2.
 
 ## Pipeline
 
-### Stage A: classic autoencoder
+### Phase 1: classic ladder autoencoder (frozen teacher)
 
-Train a plain autoencoder whose encoder narrows through intermediate layers of
-widths `C` (the lpap tiers, e.g. 128 / 256 / 512). Write `h_C(x)` for the
-activation at width `C`. After training, **the encoder is frozen for the rest
-of lpap_v3**.
+Train a generic (permutation-invariant) classic autoencoder whose encoder
+narrows through intermediate rungs of bit-matched widths `C_eff` (accounting
+for LPAP's ~2.4 bits/slot dib entropy — e.g. `147 / 296 / 585` at 16-bit
+floats or `166 / 335 / 658` at 8-bit floats), with a decoder head per rung.
+Write `h_C(x)` for the rung latent and `x_C* = dec_C(h_C(x))` for its
+reconstruction. After training, **both the ladder encoder and ladder decoders
+are frozen for the rest of lpap_v3**.
 
-### Stage B: whitened latent metric (per tier)
+### Phase 2: additive lifter stack → single progressive energy
 
-The latent loss below should measure differences the way the image cares about
-them, not in the encoder's arbitrary basis. For each tier `C`:
+Build a single `N`-dim energy `e_ll` (`N = 1024`) as an **additive stack** of
+per-rung **lifters** over the frozen ladder latents:
 
-1. Estimate the expected Hessian of the image L2 loss w.r.t. `h_C`, in
-   Gauss-Newton form: `G_C = E_x[J^T J]`, where `J` is the decoder Jacobian at
-   `h_C(x)`. A few VJPs with random image-space vectors per sample are enough.
-2. Eigendecompose `G_C = U Λ U^T` and set `W_C = Λ^{1/2} U^T`: a rotation that
-   makes the expected Hessian diagonal, then a scaling that makes it `I`.
-3. Define the tier metric `d_C(a, b) = ||W_C (a - b)||^2 = (a-b)^T G_C (a-b)`.
+    e_128 = lift_128(h_128)
+    e_256 = e_128 + delta_256(h_256)
+    e_512 = e_256 + delta_512(h_512)
+    e_ll  = e_512 + delta_ll(x)
 
-This is plain L2 after a fixed linear map, computed once. The eigenvalues also
-show how balanced the latent features are and reveal dead directions; clamp or
-drop near-zero eigenvalues.
+Feed **both** each prefix `e_C` and the full stack `e_ll` through tier `C`'s
+lpap chain (`surrogate → resolver → restorer`) and the **shared** renderer
+(or randomly choose prefix vs. `e_ll` per step as delta-dropout), and feed
+`e_ll` through the lossless path. Supervise with plain image L2 against the
+frozen ladder reconstructions (and raw `x` for lossless):
 
-### Stage C: energies from autoencoder latents
+    L_C  = || x̂_C(e_C) - x_C* ||^2 + || x̂_C(e_ll) - x_C* ||^2
+    L_ll = || x̂_ll(e_ll) - x ||^2
 
-For each tier `C`, train a new head (name TBD, to avoid confusion with lpap
-decoders) mapping `h_C(x)` to an **energy** `e_C` with the same dimension as
-the input signal (32×32 = 1024). Each energy goes through its own lpap chain,
-surrogate → decoder → restorer, and then through the **shared** renderer,
-giving a reconstruction `x̂_C`.
+Why this replaces the earlier `judge` + `spread` design:
+- **No `judge` / Hessian:** supervising `x̂_C` directly against `x_C*`
+  eliminates the frozen encoder's null-space blind spot and avoids estimating a
+  global Gauss-Newton metric `G_C`.
+- **No `spread` loss, no `delta_ll` shortcut:** supervising `e_C` forces every
+  coarse rung to actually carry its tier's information, while supervising `e_ll`
+  on every tier forces higher deltas not to disrupt coarser LPAP codes (so
+  Phase 3's single `energizer` gets a valid progressive target).
 
-Loss per tier: instead of image L2, pass `x̂_C` through a second instance of
-the same frozen encoder and compare at the same width:
-
-    L_C = d_C( h_C(x̂_C), h_C(x) )
-
-So the model preserves the autoencoder latent, not the pixels. This stage
-cannot beat the autoencoder at reconstruction (it's an autoencoder of an
-autoencoder), and that's fine: **the goal is a good energy space, not
+This phase still cannot beat the ladder at reconstruction (it's an autoencoder
+of an autoencoder), and that's fine: **the goal is a good energy space, not
 reconstruction quality.**
 
-Bundle regularizer (spread): the per-tier energies of one image, lossless
-included, should stay close together. The penalty is their spread around the
-unweighted mean, which equals the average of all pairwise squared differences,
-so no order is needed and no tier is singled out:
+*(Stashed alternative: skip the lifter stack and train a single `energizer(x) →
+e` directly against `x_C*`.)*
 
-    ē = (1/K) Σ_i e_{C_i}
-    S = (1/K) Σ_i ||e_{C_i} - ē||^2  =  (1/(2K²)) Σ_{i,j} ||e_{C_i} - e_{C_j}||^2
+### Phase 3: back to lpap_v2
 
-Variants to keep in mind: divide by the mean ||e||² if the energy scale isn't
-pinned by the prior (otherwise the energies can shrink together), or pull each
-energy toward a stop-gradient ē. A GAN-like alternating schedule was considered
-to phase in the tightening, but a regularizer is likely simpler.
-
-Loss budget: low-C tiers carry most of the loss, as in lpap_v2. That's
-intended, since they hold the coarse sketch of the image.
-
-### Stage D: back to lpap_v2
-
-1. Retrain lpap_v2 stage 1 to produce the **lossless energy**, using the
-   lossless-tier energy from stage C as the target (hoping the spread is small
-   enough for it to stand for all tiers).
-2. Retrain a full lpap_v2 from there. The autoencoder encoder is no longer
-   used; other modules (surrogates, decoders, restorers, renderer) may be
-   initialized from their lpap_v3 weights.
+1. Train lpap_v2's single `energizer` to reproduce Phase 2's `e_ll`.
+2. Fine-tune full lpap_v2 on raw image L2 (`||x̂_C - x||^2`). The ladder and
+   lifters are discarded; surrogates, resolvers, restorers, and renderer can be
+   warm-started from their Phase 2 weights.
 
 ## First checks
 
-1. Baseline: a classic autoencoder at matched latent size vs. the lpap_v2
-   record (s8, valA 3.733e-3). If the gap isn't real, the motivation weakens.
-2. Spectrum of `G_C` on the trained autoencoder: how balanced are the latent
-   directions, and are any dead?
+1. Fair bit-matched baseline table on `valA` (1024-dim, `×1e-3` MSE, `N(0,1)`
+   empirical dib entropy `H(dib) ≈ 2.39 / 2.47 / 2.28` bits/slot):
+   - S8 LPAP (`c128 / c256 / c512 / ll`): `8.51 / 4.64 / 1.64 / 0.15` (mean `3.733`)
+   - PCA at `C`: `7.50 / 4.53 / 1.95`
+   - PCA at LPAP `C_eff` (16b: `147 / 296 / 585`): `6.88 / 3.95 / 1.51`
+   - PCA at LPAP `C_eff` (8b: `166 / 335 / 658`): `6.34 / 3.46 / 1.14`
+   - 13.1M perm-invariant ResMLP Ladder AE (`128 / 256 / 512`): `7.53 / 4.59 / 2.02`
+   - Perm-invariant Linear Top-`C` AE (`128 / 256 / 512 / ll`): `4.73 / 2.30 / 0.54 / 0.01`
 
 ## Open questions
 
-- Spread weight vs the per-tier losses; whether a scale-free spread is needed.
+- Phase 1 rung widths: settled on 16-bit float matching (`147 / 296 / 585`, or
+  nearest multiples of 4/8 if convenient for kernels).
+- Ladder architecture (Phase 1): generic permutation-invariant design.
+- Whether to evaluate both `e_C` and `e_ll` every step or use stochastic delta-dropout for half the compute.
 - Names: see [`glossary.md`](glossary.md) (step 0).
-- Whether the expected (averaged) Hessian metric is enough, or per-sample
-  Jacobian orthogonality is ever needed (not planned).

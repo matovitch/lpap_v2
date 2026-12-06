@@ -16,6 +16,7 @@ docs. Existing lpap_v2 terms come from [`FOUNDATION.md`](../FOUNDATION.md) §1�
 | **pair** `r` | `(C, k_max, seed)`; one compression level (`c128_k16` … `lossless`) | lpap_v2 |
 | **tier** | informal for a pair's width `C`; prefer **pair** in code | proposed |
 | **rung latent** `h_C` | ladder AE activation at width `C` | proposed (v3) |
+| **teacher target** `x_C*` | frozen `ladder decoder(h_C)`, image-space target for tier `C` | proposed (v3) |
 
 ## Modules
 
@@ -28,11 +29,10 @@ docs. Existing lpap_v2 terms come from [`FOUNDATION.md`](../FOUNDATION.md) §1�
 | **surrogate** | per lossy pair: tokens → local-class logits, differentiable stand-in for LPAP | lpap_v2 |
 | **frontend** | per lossy pair, no params: LPAP outputs → amplitude, dib | lpap_v2 |
 | **resolver** | per lossy pair: code → probe logits (which probe each kept value came from). Today called `decoder` | proposed rename |
-| **restorer** | used in the v3 note between decoder and renderer; definition to confirm | **to define** |
-| **ladder** | the classic autoencoder of lpap_v3, with progressively narrower widths `C` | proposed (v3) |
-| **ladder encoder** / **ladder decoder** | its two halves; the encoder is frozen after training | proposed (v3) |
-| **judge** | second frozen copy of the ladder encoder, used only in the latent loss | proposed (v3) |
-| **lifter** | per tier: rung latent `h_C` → energy `e_C` (`N`-dim) | proposed (v3) |
+| **restorer** | per lossy pair: 2-step flow mapping decoded energy `ê` → restored energy before the shared `renderer` | lpap_v2 |
+| **ladder** | the classic autoencoder of lpap_v3, with bit-matched progressive rungs `C_eff` | proposed (v3) |
+| **ladder encoder** / **ladder decoder** | its two halves; both are frozen after Phase 1 | proposed (v3) |
+| **lifter** (`lift_128`, `delta_C`) | per-rung module in the additive stack building `e_ll = lift_128(h_128) + Σ delta_C(h_C)` | proposed (v3) |
 
 With these, bare "encoder", "decoder" and "autoencoder" are avoided; "AE
 stage" in lpap_v2 would read "energizer + renderer stage".
@@ -42,9 +42,7 @@ stage" in lpap_v2 would read "energizer + renderer stage".
 | Term | Meaning | Status |
 | --- | --- | --- |
 | **pair bundle** | lpap_v2: `{G, surrogate, resolver}` owned by one pair | lpap_v2 |
-| **spread** | v3: regularizer on the per-tier energies of one image, mean squared L2 distance to their unweighted mean (= average pairwise squared distance / 2) | proposed (v3) |
-| **latent loss** `d_C` | v3: whitened L2 between judge outputs at width `C` | proposed (v3) |
-| **whitening map** `W_C` | `Λ^{1/2} U^T` from the expected Gauss-Newton Hessian `G_C = E[JᵀJ]` | proposed (v3) |
+| **lifter stack** | v3: additive energy construction `e_ll = e_128 + Δ_256 + Δ_512 + Δ_ll`, fed into every LPAP tier | proposed (v3) |
 
 Note: "bundle" already means *pair bundle* in lpap_v2, hence **spread** for the
 v3 regularizer.
