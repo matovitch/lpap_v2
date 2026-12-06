@@ -493,7 +493,7 @@
 <header>
   <div class="brand">
     <h1>lpap_v3 — Architecture Alignment</h1>
-    <span class="pill">100% permutation-invariant</span>
+    <span class="pill">layout-agnostic</span>
     <span class="pill amber">no flow / ODE</span>
     <span class="pill purple">clean slate</span>
   </div>
@@ -512,8 +512,8 @@
   <section id="roadmap">
     <div class="sec-head">
       <div>
-        <h2><span class="sec-num">01</span> Three-Phase Pipeline Overview</h2>
-        <p class="sec-sub">Progressive PCA teacher → additive lifter stack shaping the energy space → single direct energizer post-trained on raw signal L2.</p>
+        <h2><span class="sec-num">01</span> Three-Phase Pipeline Overview (+ Optional Phase 4 Polish)</h2>
+        <p class="sec-sub">Progressive PCA teacher → additive lifter stack shaping the energy space → single direct energizer post-trained on raw signal L2 (optional Phase 4: freeze energizer, drop surrogates, polish backend).</p>
       </div>
     </div>
 
@@ -618,16 +618,16 @@
         <rect x="784" y="72" width="266" height="66" rx="7" fill="#1f2634" stroke="#a78bfa"/>
         <text x="917" y="91" text-anchor="middle" fill="#e6ecf5" font-size="12" font-weight="600">3a. Distill Single Energizer (6 blk)</text>
         <text x="917" y="108" text-anchor="middle" fill="#a78bfa" font-size="11" font-family="var(--mono)">‖energizer(x) − e_ll‖²</text>
-        <text x="917" y="126" text-anchor="middle" fill="#93a1b8" font-size="10">direct ResMLP x → e (1024 → 1024)</text>
+        <text x="917" y="126" text-anchor="middle" fill="#93a1b8" font-size="10">lifters frozen · direct ResMLP x → e (1024→1024)</text>
 
         <line x1="917" y1="138" x2="917" y2="160" stroke="#a78bfa" stroke-width="1.5" marker-end="url(#arr-purple)"/>
 
         <rect x="784" y="163" width="266" height="112" rx="7" fill="rgba(74,222,128,0.08)" stroke="#4ade80"/>
-        <text x="917" y="183" text-anchor="middle" fill="#4ade80" font-size="12" font-weight="700">3b. End-to-End Raw Post-Training</text>
-        <text x="917" y="201" text-anchor="middle" fill="#e6ecf5" font-size="11" font-family="var(--mono)">energizer → LPAP_C → restorer_C → renderer</text>
-        <text x="917" y="221" text-anchor="middle" fill="#cbd5e1" font-size="11">Supervise all 4 tiers directly on raw signal:</text>
-        <text x="917" y="239" text-anchor="middle" fill="#4ade80" font-size="11" font-weight="700" font-family="var(--mono)">L2(x̂_C, x) + λ·CE (a² wt)</text>
-        <text x="917" y="260" text-anchor="middle" fill="#93a1b8" font-size="10">Init backend from Phase 2 · 4 passes/step</text>
+        <text x="917" y="182" text-anchor="middle" fill="#4ade80" font-size="12" font-weight="700">3b. End-to-End Raw Post-Training</text>
+        <text x="917" y="198" text-anchor="middle" fill="#e6ecf5" font-size="8.2" font-family="var(--mono)">energizer → surr/LPAP → resolver → restorer → rend</text>
+        <text x="917" y="218" text-anchor="middle" fill="#cbd5e1" font-size="10.8">Equal 1/4 tier weight on raw signal (4 passes/step):</text>
+        <text x="917" y="238" text-anchor="middle" fill="#4ade80" font-size="11" font-weight="700" font-family="var(--mono)">L2(x̂_C, x) + λ·CE (a² wt)</text>
+        <text x="917" y="259" text-anchor="middle" fill="#93a1b8" font-size="10">Init backend from Ph2 · FOUNDATION §3 routing</text>
       </svg>
     </div>
   </section>
@@ -644,7 +644,7 @@
     <div class="grid-2">
       <!-- Left: Lifter stack SVG -->
       <div class="card">
-        <h3>Additive Lifter Stack <span style="font-size:11px; color:var(--muted); font-family:var(--mono)">orthogonality prevents shortcutting</span></h3>
+        <h3>Additive Lifter Stack <span style="font-size:11px; color:var(--muted); font-family:var(--mono)">disjoint slices + prefix losses prevent bypass &amp; clobbering</span></h3>
         <svg id="lifter-svg" viewBox="0 0 540 315" width="100%" font-family="var(--sans)">
           <defs>
             <marker id="a2" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
@@ -658,8 +658,8 @@
           <!-- Row 1: z_128 -> lift_128 -> e_128 -->
           <g id="lg-128" class="lifter-node">
             <rect x="8" y="18" width="106" height="44" rx="6" fill="rgba(45,212,191,0.14)" stroke="#2dd4bf"/>
-            <text x="61" y="37" text-anchor="middle" fill="#2dd4bf" font-size="11.5" font-weight="700" font-family="var(--mono)">z[:148]</text>
-            <text x="61" y="52" text-anchor="middle" fill="#93a1b8" font-size="10">148 dims (top var)</text>
+            <text x="61" y="37" text-anchor="middle" fill="#2dd4bf" font-size="11.5" font-weight="700" font-family="var(--mono)">z₁₂₈</text>
+            <text x="61" y="52" text-anchor="middle" fill="#93a1b8" font-size="9.5">z[:148]/rms (148)</text>
             <line x1="114" y1="40" x2="146" y2="40" stroke="#2dd4bf" stroke-width="1.5" marker-end="url(#a2t)"/>
 
             <rect x="150" y="16" width="154" height="48" rx="7" fill="#1f2634" stroke="#2dd4bf" stroke-width="1.6"/>
@@ -678,8 +678,8 @@
           <!-- Row 2: z_256 -> delta_256 -> + -> e_256 -->
           <g id="lg-256" class="lifter-node">
             <rect x="8" y="92" width="106" height="44" rx="6" fill="rgba(88,166,255,0.14)" stroke="#58a6ff"/>
-            <text x="61" y="111" text-anchor="middle" fill="#58a6ff" font-size="11.5" font-weight="700" font-family="var(--mono)">z[148:296]</text>
-            <text x="61" y="126" text-anchor="middle" fill="#93a1b8" font-size="10">148 dims</text>
+            <text x="61" y="111" text-anchor="middle" fill="#58a6ff" font-size="11.5" font-weight="700" font-family="var(--mono)">z₂₅₆</text>
+            <text x="61" y="126" text-anchor="middle" fill="#93a1b8" font-size="9.2">z[148:296]/rms (148)</text>
             <line x1="114" y1="114" x2="146" y2="114" stroke="#64748b" stroke-width="1.5" marker-end="url(#a2)"/>
 
             <rect x="150" y="90" width="154" height="48" rx="7" fill="#1f2634" stroke="#58a6ff" stroke-width="1.4"/>
@@ -701,8 +701,8 @@
           <!-- Row 3: z_512 -> delta_512 -> + -> e_512 -->
           <g id="lg-512" class="lifter-node">
             <rect x="8" y="166" width="106" height="44" rx="6" fill="rgba(245,158,11,0.14)" stroke="#f59e0b"/>
-            <text x="61" y="185" text-anchor="middle" fill="#f59e0b" font-size="11.5" font-weight="700" font-family="var(--mono)">z[296:584]</text>
-            <text x="61" y="200" text-anchor="middle" fill="#93a1b8" font-size="10">288 dims</text>
+            <text x="61" y="185" text-anchor="middle" fill="#f59e0b" font-size="11.5" font-weight="700" font-family="var(--mono)">z₅₁₂</text>
+            <text x="61" y="200" text-anchor="middle" fill="#93a1b8" font-size="9.2">z[296:584]/rms (288)</text>
             <line x1="114" y1="188" x2="146" y2="188" stroke="#64748b" stroke-width="1.5" marker-end="url(#a2)"/>
 
             <rect x="150" y="164" width="154" height="48" rx="7" fill="#1f2634" stroke="#f59e0b" stroke-width="1.4"/>
@@ -724,8 +724,8 @@
           <!-- Row 4: z_ll -> delta_ll -> + -> e_ll -->
           <g id="lg-ll" class="lifter-node">
             <rect x="8" y="240" width="106" height="44" rx="6" fill="rgba(167,139,250,0.14)" stroke="#a78bfa"/>
-            <text x="61" y="259" text-anchor="middle" fill="#a78bfa" font-size="11.5" font-weight="700" font-family="var(--mono)">z[584:1024]</text>
-            <text x="61" y="274" text-anchor="middle" fill="#93a1b8" font-size="10">440 dims (fine)</text>
+            <text x="61" y="259" text-anchor="middle" fill="#a78bfa" font-size="11.5" font-weight="700" font-family="var(--mono)">z_ll</text>
+            <text x="61" y="274" text-anchor="middle" fill="#93a1b8" font-size="9.0">z[584:1024]/rms (440)</text>
             <line x1="114" y1="262" x2="146" y2="262" stroke="#64748b" stroke-width="1.5" marker-end="url(#a2)"/>
 
             <rect x="150" y="238" width="154" height="48" rx="7" fill="#1f2634" stroke="#a78bfa" stroke-width="1.4"/>
@@ -795,7 +795,7 @@
 
         <div class="inspector" id="cell-inspector">
           <div><strong>Selected pass:</strong> <code id="ins-title">(LPAP₁₂₈, e₁₂₈)</code> · effective weight <code id="ins-weight">1/16</code></div>
-          <div class="chain" id="ins-chain">lift_128(z[:148]) → e₁₂₈ → surrogate₁₂₈ / LPAP₁₂₈ → resolver₁₂₈ → restorer₁₂₈ → renderer → L2(x̂, x₁₂₈*)</div>
+          <div class="chain" id="ins-chain">lift_128(z₁₂₈) → e₁₂₈ → surrogate₁₂₈ / LPAP₁₂₈ → resolver₁₂₈ → restorer₁₂₈ → renderer → L2(x̂, x₁₂₈*)</div>
           <div style="margin-top:6px; color:var(--muted); font-size:12px;" id="ins-why">
             Teaches lift_128 to put the coarse 148-dim PCA signal into the winning LPAP₁₂₈ slots by itself.
           </div>
@@ -1016,11 +1016,11 @@
           <text x="499" y="84" text-anchor="middle" fill="#4ade80" font-size="11.5" font-weight="700" font-family="var(--mono)">out</text>
           <text x="499" y="99" text-anchor="middle" fill="#93a1b8" font-size="9.5" font-family="var(--mono)">(B,1024)</text>
 
-          <text x="270" y="167" text-anchor="middle" fill="#93a1b8" font-size="9.8">
-            lift_128 / restorer / renderer / energizer: identity skip (Linear₀ inside blocks).
+          <text x="270" y="167" text-anchor="middle" fill="#93a1b8" font-size="9.5">
+            restorer / renderer / energizer (1024→1024): identity skip · lift_128 (148→1024): Linear proj + blocks.
           </text>
-          <text x="270" y="181" text-anchor="middle" fill="#f59e0b" font-size="9.8">
-            delta_256 / delta_512 / delta_ll: final LN → Linear₀(1024→1024), no raw skip → exact 0 at step 0.
+          <text x="270" y="181" text-anchor="middle" fill="#f59e0b" font-size="9.5">
+            delta_256 / delta_512 / delta_ll: proj + blocks + LN → Linear₀(1024→1024), no raw skip → exact 0 at step 0.
           </text>
         </svg>
 
@@ -1116,7 +1116,7 @@
       <div class="baseline-row">
         <div>
           <div class="baseline-name" style="color:var(--coral);">S8 LPAP v2 (record @ 123.5k)</div>
-          <div class="baseline-sub">1D FlowField · c128 / c256 / c512 (ll: 0.15)</div>
+          <div class="baseline-sub">LPAP-constrained 1D FlowField · c128 / c256 / c512 (ll: 0.15)</div>
         </div>
         <div class="bars-3">
           <div class="mini-bar-wrap"><div class="mini-bar-lbl"><span>c128</span><span>8.51</span></div><div class="mini-bar-track"><div class="mini-bar-fill" style="width:100%; background:var(--coral);"></div></div></div>
@@ -1152,7 +1152,7 @@
       <div class="baseline-row">
         <div>
           <div class="baseline-name">Indep-Dec ResMLP Ladder (148 / 296 / 584)</div>
-          <div class="baseline-sub">15.4M perm-invariant AE — ties PCA!</div>
+          <div class="baseline-sub">15.4M unconstrained layout-agnostic AE — ties PCA</div>
         </div>
         <div class="bars-3">
           <div class="mini-bar-wrap"><div class="mini-bar-lbl"><span>148</span><span>6.85</span></div><div class="mini-bar-track"><div class="mini-bar-fill" style="width:80.5%; background:var(--accent);"></div></div></div>
@@ -1163,8 +1163,8 @@
 
       <div class="baseline-row">
         <div>
-          <div class="baseline-name" style="color:var(--purple);">Perm-Invariant Linear Top-C AE (stashed ref)</div>
-          <div class="baseline-sub">Adaptive support (gets exact mask free; ll: 0.01)</div>
+          <div class="baseline-name" style="color:var(--purple);">Layout-Agnostic Linear Top-C AE (oracle ref)</div>
+          <div class="baseline-sub">Gets exact binary support mask free (ll: 0.01)</div>
         </div>
         <div class="bars-3">
           <div class="mini-bar-wrap"><div class="mini-bar-lbl"><span>128</span><span style="color:var(--purple)">4.73</span></div><div class="mini-bar-track"><div class="mini-bar-fill" style="width:55.6%; background:var(--purple);"></div></div></div>
@@ -1177,7 +1177,7 @@
     <div class="glossary-grid">
       <div class="g-item">
         <div class="g-term">rung slice z_C <span class="g-tag new">v3</span></div>
-        <div class="g-desc">Disjoint orthogonal PCA slices: <code>z[:148]</code>, <code>z[148:296]</code>, <code>z[296:584]</code>, <code>z[584:1024]</code>.</div>
+        <div class="g-desc">Disjoint RMS-normalized PCA slices: <code>z[:148]/rms</code>, <code>z[148:296]/rms</code>, <code>z[296:584]/rms</code>, <code>z[584:1024]/rms</code>.</div>
       </div>
       <div class="g-item">
         <div class="g-term">teacher target x_C* <span class="g-tag new">v3</span></div>
@@ -1217,7 +1217,7 @@
     "128:128": {
       weight: "1/16 (tier 1/4 ÷ 4)",
       lifters: ["128"],
-      chain: "lift_128(z[:148]) → e₁₂₈ → surrogate₁₂₈ / LPAP₁₂₈ → resolver₁₂₈ → restorer₁₂₈ → renderer → L2(x̂, x₁₂₈*)",
+      chain: "lift_128(z₁₂₈) → e₁₂₈ → surrogate₁₂₈ / LPAP₁₂₈ → resolver₁₂₈ → restorer₁₂₈ → renderer → L2(x̂, x₁₂₈*)",
       why: "Teaches lift_128 to encode the top 148 PCA directions into winning LPAP₁₂₈ slots all by itself."
     },
     "128:256": {
