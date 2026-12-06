@@ -59,16 +59,18 @@ cannot beat the autoencoder at reconstruction (it's an autoencoder of an
 autoencoder), and that's fine: **the goal is a good energy space, not
 reconstruction quality.**
 
-Bundle regularizer (rope): the per-tier energies of one image, lossless
-included, form a closed loop ordered by tier. The penalty is the sum of squared
-L2 lengths of its segments (the "perimeter"), so each energy is pulled only by
-its two neighbours and none is singled out:
+Bundle regularizer (spread): the per-tier energies of one image, lossless
+included, should stay close together. The penalty is their spread around the
+unweighted mean, which equals the average of all pairwise squared differences,
+so no order is needed and no tier is singled out:
 
-    R = Σ_i ||e_{C_i} - e_{C_{i+1}}||^2   (indices mod number of tiers)
+    ē = (1/K) Σ_i e_{C_i}
+    S = (1/K) Σ_i ||e_{C_i} - ē||^2  =  (1/(2K²)) Σ_{i,j} ||e_{C_i} - e_{C_j}||^2
 
-A GAN-like alternating schedule was considered to phase in the tightening, but
-a regularizer is likely simpler. An open chain (no lossless–c128 segment) is a
-variant to compare.
+Variants to keep in mind: divide by the mean ||e||² if the energy scale isn't
+pinned by the prior (otherwise the energies can shrink together), or pull each
+energy toward a stop-gradient ē. A GAN-like alternating schedule was considered
+to phase in the tightening, but a regularizer is likely simpler.
 
 Loss budget: low-C tiers carry most of the loss, as in lpap_v2. That's
 intended, since they hold the coarse sketch of the image.
@@ -76,7 +78,7 @@ intended, since they hold the coarse sketch of the image.
 ### Stage D: back to lpap_v2
 
 1. Retrain lpap_v2 stage 1 to produce the **lossless energy**, using the
-   lossless-tier energy from stage C as the target (hoping the rope is tight
+   lossless-tier energy from stage C as the target (hoping the spread is small
    enough for it to stand for all tiers).
 2. Retrain a full lpap_v2 from there. The autoencoder encoder is no longer
    used; other modules (surrogates, decoders, restorers, renderer) may be
@@ -91,7 +93,7 @@ intended, since they hold the coarse sketch of the image.
 
 ## Open questions
 
-- Closed loop vs open chain for the rope; rope weight vs the per-tier losses.
+- Spread weight vs the per-tier losses; whether a scale-free spread is needed.
 - Names: see [`glossary.md`](glossary.md) (step 0).
 - Whether the expected (averaged) Hessian metric is enough, or per-sample
   Jacobian orthogonality is ever needed (not planned).

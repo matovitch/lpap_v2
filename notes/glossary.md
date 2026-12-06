@@ -42,9 +42,9 @@ stage" in lpap_v2 would read "energizer + renderer stage".
 | Term | Meaning | Status |
 | --- | --- | --- |
 | **pair bundle** | lpap_v2: `{G, surrogate, resolver}` owned by one pair | lpap_v2 |
-| **rope** | v3: closed loop of the per-tier energies of one image; penalty = sum of squared segment L2 lengths | proposed (v3) |
+| **spread** | v3: regularizer on the per-tier energies of one image, mean squared L2 distance to their unweighted mean (= average pairwise squared distance / 2) | proposed (v3) |
 | **latent loss** `d_C` | v3: whitened L2 between judge outputs at width `C` | proposed (v3) |
 | **whitening map** `W_C` | `Λ^{1/2} U^T` from the expected Gauss-Newton Hessian `G_C = E[JᵀJ]` | proposed (v3) |
 
-Note: "bundle" already means *pair bundle* in lpap_v2, hence **rope** for the
+Note: "bundle" already means *pair bundle* in lpap_v2, hence **spread** for the
 v3 regularizer.
